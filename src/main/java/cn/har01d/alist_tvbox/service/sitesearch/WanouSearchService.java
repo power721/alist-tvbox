@@ -46,7 +46,7 @@ import java.util.stream.Collectors;
 
 /**
  * 玩偶聚合搜索源(atv-spiders/py/玩偶聚合.py 的 Java 移植):聚合玩偶系 MacCMS 网盘站
- * (玩偶/多多/木偶/快映/闪电/表哥/花卷/欧歌/虎斑/二小/蜡笔),并行按站搜索 → 卡片标题
+ * (玩偶/多多/木偶/快映/闪电/表哥/花卷/欧歌/虎斑/二小/蜡笔/至臻),并行按站搜索 → 卡片标题
  * 与订阅关键词粗匹配 → 抓详情页提取网盘分享链接,产出与 TG 搜索同构的 {@link Message},
  * 供追剧候选池(fillPool/preview)与 TG 结果按 link 去重合并。
  * <p>2026-09-20 与 py 同步(atv-spiders 9880ef2):移除六死站(欧歌/至臻/二小/蜡笔/虎斑/小斑),
@@ -76,6 +76,12 @@ import java.util.stream.Collectors;
  * 闪电 shandian.blog 空回复沉底。附带事实修正:探测面板「全域名不可达」与监控「全有效」并存,根因是
  * 出站被路由器分流到香港节点——站点封的是该出口 IP(木偶封国外 IP,代理救不活,直连是唯一路径),
  * 非域名死活矛盾;直连修复后玩偶/木偶全池实测复活。
+ * <p>2026-11-29 玩偶配置 v4(用户当日下午版):至臻随新入口 www.mihdr.top 复活接入(标准形状;与花卷
+ * 同 vod id 库/同分享链接的异模板入口,聚合按 link 去重不受影响;py 至臻.py 4 域名唯 www 形态可达,
+ * bare mihdr/zhizhen1.top/miqk.cc 直连死未收);木偶缩池(muou.site urldance 出售页/muou.asia DNS 死,
+ * 配置已剔)、花卷 huanjuanwp.shop 对序提首、闪电 sduc.cloud 提首、二小/蜡笔/快映各剔配置已删且
+ * 实测死域名;表哥配置键名 LONGLONG 与既有池未变。蜗牛(wn4k)是带凭据的独立站点搜索源
+ * (WoniuSearchService),不属匿名聚合,凭据占位不入池。
  *
  * <p>站点域名池 = 静态种子 ∪ 监控服务(pan-site-monitor)下发的候选(含其标记失败的域名,
  * 可能复活);本服务定时主动探测各域名可达性与延迟(判定参考自建 domain-monitor:200 且
@@ -124,7 +130,7 @@ public class WanouSearchService {
             "(?i)(第[0-9一二三四五六七八九十]{1,3}季|season\\d{1,2}|s\\d{1,2}e\\d{1,3}|ep?\\d{1,3}|第\\d{1,3}集|更新?至\\d{1,3}|全\\d{1,3}集|\\d{1,3}集|20\\d{2})");
     /** 站点优先级(py site_priority):同名合并去重时优先保留靠前站点的链接 */
     private static final List<String> SITE_PRIORITY = List.of(
-            "wanou", "duoduo", "muou", "kuaiying", "shandian", "biaoge", "huajuan", "ouge", "hban", "erxiao", "labi");
+            "wanou", "duoduo", "muou", "kuaiying", "shandian", "biaoge", "huajuan", "ouge", "hban", "erxiao", "labi", "zhizhen");
 
     record Site(String id, String name, String monitorKey, List<String> seedDomains,
                 String searchUrl, int timeoutSeconds, String searchCardCss, String detailPanCss) {
@@ -145,11 +151,11 @@ public class WanouSearchService {
     }
 
     private static final List<Site> SITES = List.of(
-            // 木偶:2026-11-29 随 monitor(当日数据全 success)重排,best=123.666291.xyz(0.27s)提首位,
-            // 666 降四(直连实测仍活);muou.site 实测 302 跳 urldance 域名出售页沉底,muou.asia DNS 已死垫底
+            // 木偶:2026-11-29 随玩偶配置 v4 缩池对序(muou.site 转 urldance 出售页、muou.asia DNS 死,配置已剔);
+            // 333 提首(配置首序+4567 探测 best),666/123/muoua.top 直连实测全活
             new Site("muou", "木偶", "木偶",
-                    List.of("https://123.666291.xyz", "https://333.333291.xyz", "https://www.muoua.top",
-                            "https://666.666291.xyz", "https://www.muou.site", "https://www.muou.asia"),
+                    List.of("https://333.333291.xyz", "https://666.666291.xyz",
+                            "https://123.666291.xyz", "https://www.muoua.top"),
                     null, 10, null, null),
             new Site("duoduo", "多多", "多多",
                     List.of("https://tv.214521.xyz", "https://yydsys.de5.net", "https://tv.yydsys.cc",
@@ -162,22 +168,24 @@ public class WanouSearchService {
                     "/vodsearch/-------------.html?wd={keyword}&page={page}", 10, null, null),
             // 快映:与虎斑同款裸 IP 轮换(monitor「小斑」键即此池,站名两个叫法,新落点靠监控下发);
             // 2026-11-29 随 monitor:旧落点 43.248.128.118:12512 实测拒连沉底,15153 提首位(4567 探测 24h best),
-            // +103.40.14.172:12512(监控新落点 0.12s,与虎斑落点 16968 同机不同端口)
+            // +103.40.14.172:12512(监控新落点 0.12s,与虎斑落点 16968 同机不同端口);
+            // 同日随玩偶配置 v4 剔 103.45.162.207:12512(配置删+直连实测超时)
             new Site("kuaiying", "快映", "小斑",
                     List.of("http://103.205.254.65:15153", "http://103.40.14.172:12512",
                             "http://38.76.197.172:12521", "http://xsayang.fun:12512",
-                            "http://103.45.162.207:12512", "http://43.248.128.118:12512"),
+                            "http://43.248.128.118:12512"),
                     null, 10, null, null),
-            // 闪电:2026-11-29 shandian.blog 实测空回复(monitor 同标 FAIL)沉底,sd.sduc.site(monitor best)提首位
+            // 闪电:2026-11-29 随玩偶配置 v4 sduc.cloud 提首(配置首序+直连实测 0.31s);
+            // shandian.blog 空回复(curl 52)+monitor FAIL 沉底留复活,sd.sduc.site 4567 探测两轮 best 亦活
             new Site("shandian", "闪电", "闪电",
-                    List.of("http://sd.sduc.site", "http://sduc.cloud", "http://shandian.blog"),
+                    List.of("http://sduc.cloud", "http://sd.sduc.site", "http://shandian.blog"),
                     null, 10, null, null),
             new Site("biaoge", "表哥", null,
                     List.of("http://xn--4yqy17f.xn--yi7aa.vip:3155"),
                     null, 10, null, null),
-            // 花卷:2026-11-29 随 monitor 补第二域名 www.huanjuanwp.shop(实测活,搜索页海报卡片形状与主域一致)
+            // 花卷:2026-11-29 随玩偶配置 v4 huanjuanwp.shop 对序提首(两域直连实测均活)
             new Site("huajuan", "花卷", "花卷",
-                    List.of("https://www.hjzhencai.top", "https://www.huanjuanwp.shop"),
+                    List.of("https://www.huanjuanwp.shop", "https://www.hjzhencai.top"),
                     null, 10, ".module-card-item-poster", ".down-card-url"),
             // 欧歌/虎斑:2026-09-26 随 py 复活回归;详情形状是 module-row-info 容器文本自身(标准站是其下 p)
             new Site("ouge", "欧歌", "欧哥",
@@ -190,15 +198,20 @@ public class WanouSearchService {
                     List.of("http://103.40.14.172:16968", "http://38.76.197.172:16969",
                             "http://xhban.xyz:20720", "http://xhban.xyz", "http://43.248.128.118:16969"),
                     null, 10, null, ".module-row-info"),
-            // 二小:2026-09-26 随玩偶配置 v2 复活回归(新入口 2xiaopan.one 实测 200);蜡笔/至臻同期实测仍死未接
+            // 二小:2026-11-29 随玩偶配置 v4 缩池(2xiaopan.top SSL 拒/wexwp.cc DNS 死,配置已剔),唯 .one 直连实测活
             new Site("erxiao", "二小", "二小",
-                    List.of("https://www.2xiaopan.one", "https://www.2xiaopan.top", "https://www.wexwp.cc"),
+                    List.of("https://www.2xiaopan.one"),
                     null, 10, null, null),
-            // 蜡笔:2026-10-01 tvpanpan.site 实测已死换 mmpanpan.site 居首,2026-10-15 随 monitor 复活提回首位;
-            // xiaocgege.shop(CF 409)保持恢复候选,探测复活自动顶回
+            // 蜡笔:2026-11-29 随玩偶配置 v4 缩池(xiaocgege.shop CF 409 数月未愈,配置已剔);两域直连实测活
             new Site("labi", "蜡笔", "蜡笔",
-                    List.of("http://tvpanpan.site", "https://www.mmpanpan.site",
-                            "http://www.xiaocgege.shop", "http://xiaocgege.shop"),
+                    List.of("http://tvpanpan.site", "https://www.mmpanpan.site"),
+                    null, 10, null, null),
+            // 至臻:2026-11-29 随玩偶配置 v4 复活接入(miqk.cc 时代 2026-09 实测死未接);新入口 www.mihdr.top
+            // 直连实测活(200/575KB),搜索/详情与默认形状一致(module-search-item 卡片+module-row-info p);
+            // 站点标题沿用花卷系模板口号,vod id 与分享链接和花卷同库(同 id 详情同 pan 链接),聚合按 link 去重;
+            // py 至臻.py 4 域名唯 www 形态可达(bare mihdr.top/zhizhen1.top/miqk.cc 直连死未收,复活靠监控/py 补)
+            new Site("zhizhen", "至臻", "至臻",
+                    List.of("https://www.mihdr.top"),
                     null, 10, null, null));
 
     private static final class DomainState {
