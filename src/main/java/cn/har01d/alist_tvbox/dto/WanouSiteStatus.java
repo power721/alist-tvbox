@@ -13,5 +13,7 @@ public record WanouSiteStatus(
         boolean ok,
         /** 当前采用域名(延迟最低的可达域名);全域名不可达为 null */
         String bestUrl,
+        /** 接入方式(静态运营知识非探测结论):直连=站点封国外 IP 代理救不活/代理=国内直连被污染须走代理/都可=双路径可达/未知 */
+        String accessMode,
         List<WanouDomainStatus> domains) {
 }

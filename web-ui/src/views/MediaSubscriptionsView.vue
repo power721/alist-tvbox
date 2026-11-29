@@ -678,7 +678,7 @@
       <div v-loading="wanouStatusLoading" style="min-height: 120px">
         <div style="margin-bottom: 12px">
           <el-button type="primary" size="small" :loading="wanouProbing" @click="probeWanouDomains">立即探测</el-button>
-          <span class="sub-text" style="margin-left:8px">每小时自动探测;站点按最低延迟排序,域名列表按采用优先级排序,首条即当前采用(延迟最低的可达域名)</span>
+          <span class="sub-text" style="margin-left:8px">每小时自动探测;站点按最低延迟排序,域名列表按采用优先级排序,首条即当前采用(延迟最低的可达域名);接入=该站访问路径(直连=封国外IP代理救不活/代理=国内直连被污染须走代理/都可=双路径可达/未知=缺证据)</span>
         </div>
         <el-table v-if="wanouSites.length" :data="sortedWanouSites" row-key="siteId">
           <el-table-column type="expand">
@@ -711,6 +711,11 @@
           </el-table-column>
           <el-table-column label="站点" width="90">
             <template #default="scope">{{ scope.row.siteName }}</template>
+          </el-table-column>
+          <el-table-column label="接入" width="76">
+            <template #default="scope">
+              <el-tag size="small" :type="accessModeTagType(scope.row.accessMode)">{{ scope.row.accessMode || '未知' }}</el-tag>
+            </template>
           </el-table-column>
           <el-table-column label="状态" width="90">
             <template #default="scope">
@@ -1742,7 +1747,15 @@ interface WanouSiteStatusDto {
   siteName: string
   ok: boolean
   bestUrl?: string | null
+  accessMode?: string | null
   domains: WanouDomainStatusDto[]
+}
+/** 接入方式标签配色:直连=绿/代理=橙/都可=蓝/未知=灰 */
+const accessModeTagType = (mode?: string | null): 'success' | 'warning' | 'primary' | 'info' => {
+  if (mode === '直连') return 'success'
+  if (mode === '代理') return 'warning'
+  if (mode === '都可') return 'primary'
+  return 'info'
 }
 const wanouDomainVisible = ref(false)
 const wanouSites = ref<WanouSiteStatusDto[]>([])

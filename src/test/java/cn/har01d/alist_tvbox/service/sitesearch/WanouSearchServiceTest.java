@@ -361,6 +361,14 @@ class WanouSearchServiceTest {
         assertTrue(muouDto.bestUrl().endsWith("muoua.top"));
         assertEquals(4, muouDto.domains().size());
         assertTrue(muouDto.domains().get(3).latencyMs() >= 0);
+        // 接入方式列(静态运营知识):木偶封国外 IP=直连、至臻 DNS 污染=代理、表哥整体连接失败=未知、其余双路径=都可
+        assertEquals(WanouSearchService.ACCESS_DIRECT, muouDto.accessMode());
+        assertEquals(WanouSearchService.ACCESS_PROXY,
+                dtos.stream().filter(d -> d.siteId().equals("zhizhen")).findFirst().orElseThrow().accessMode());
+        assertEquals(WanouSearchService.ACCESS_UNKNOWN,
+                dtos.stream().filter(d -> d.siteId().equals("biaoge")).findFirst().orElseThrow().accessMode());
+        assertEquals(WanouSearchService.ACCESS_BOTH,
+                dtos.stream().filter(d -> d.siteId().equals("wanou")).findFirst().orElseThrow().accessMode());
         // 全域名失败站点:bestUrl=null、ok=false,但域名池保持完整(快映现 5 种子)
         var kuaiying = dtos.stream().filter(d -> d.siteId().equals("kuaiying")).findFirst().orElseThrow();
         assertFalse(kuaiying.ok());

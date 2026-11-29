@@ -133,8 +133,16 @@ public class WanouSearchService {
             "wanou", "duoduo", "muou", "kuaiying", "shandian", "biaoge", "huajuan", "ouge", "hban", "erxiao", "labi", "zhizhen");
 
     record Site(String id, String name, String monitorKey, List<String> seedDomains,
-                String searchUrl, int timeoutSeconds, String searchCardCss, String detailPanCss) {
+                String searchUrl, int timeoutSeconds, String searchCardCss, String detailPanCss,
+                String accessMode) {
     }
+
+    /** 接入方式(面板「是否需要代理」列的静态运营知识,探测算不出代理侧可达性):
+     *  直连=站点封国外 IP,代理救不活;代理=国内直连被 DNS 污染/封锁,须走代理;都可=双路径实测可达;未知=缺双路径证据。 */
+    static final String ACCESS_DIRECT = "直连";
+    static final String ACCESS_PROXY = "代理";
+    static final String ACCESS_BOTH = "都可";
+    static final String ACCESS_UNKNOWN = "未知";
 
     record Card(String href, String title, String remarks) {
     }
@@ -156,16 +164,16 @@ public class WanouSearchService {
             new Site("muou", "木偶", "木偶",
                     List.of("https://333.333291.xyz", "https://666.666291.xyz",
                             "https://123.666291.xyz", "https://www.muoua.top"),
-                    null, 10, null, null),
+                    null, 10, null, null, ACCESS_DIRECT),
             new Site("duoduo", "多多", "多多",
                     List.of("https://tv.214521.xyz", "https://yydsys.de5.net", "https://tv.yydsys.cc",
                             "https://tv.yydsys.top", "https://pan.yydsys.de"),
-                    null, 10, null, null),
+                    null, 10, null, null, ACCESS_BOTH),
             // 玩偶:2026-11-25 随 py 补 woggpan.333232.xyz(插在 888484 后;沙箱 CF 挑战视角用户端待验)
             new Site("wanou", "玩偶", "玩偶",
                     List.of("https://www.wogg.net", "https://woggpan.888484.xyz",
                             "https://woggpan.333232.xyz", "https://www.wogg.live"),
-                    "/vodsearch/-------------.html?wd={keyword}&page={page}", 10, null, null),
+                    "/vodsearch/-------------.html?wd={keyword}&page={page}", 10, null, null, ACCESS_BOTH),
             // 快映:与虎斑同款裸 IP 轮换(monitor「小斑」键即此池,站名两个叫法,新落点靠监控下发);
             // 2026-11-29 随 monitor:旧落点 43.248.128.118:12512 实测拒连沉底,15153 提首位(4567 探测 24h best),
             // +103.40.14.172:12512(监控新落点 0.12s,与虎斑落点 16968 同机不同端口);
@@ -174,45 +182,45 @@ public class WanouSearchService {
                     List.of("http://103.205.254.65:15153", "http://103.40.14.172:12512",
                             "http://38.76.197.172:12521", "http://xsayang.fun:12512",
                             "http://43.248.128.118:12512"),
-                    null, 10, null, null),
+                    null, 10, null, null, ACCESS_BOTH),
             // 闪电:2026-11-29 随玩偶配置 v4 sduc.cloud 提首(配置首序+直连实测 0.31s);
             // shandian.blog 空回复(curl 52)+monitor FAIL 沉底留复活,sd.sduc.site 4567 探测两轮 best 亦活
             new Site("shandian", "闪电", "闪电",
                     List.of("http://sduc.cloud", "http://sd.sduc.site", "http://shandian.blog"),
-                    null, 10, null, null),
+                    null, 10, null, null, ACCESS_BOTH),
             new Site("biaoge", "表哥", null,
                     List.of("http://xn--4yqy17f.xn--yi7aa.vip:3155"),
-                    null, 10, null, null),
+                    null, 10, null, null, ACCESS_UNKNOWN),
             // 花卷:2026-11-29 随玩偶配置 v4 huanjuanwp.shop 对序提首(两域直连实测均活)
             new Site("huajuan", "花卷", "花卷",
                     List.of("https://www.huanjuanwp.shop", "https://www.hjzhencai.top"),
-                    null, 10, ".module-card-item-poster", ".down-card-url"),
+                    null, 10, ".module-card-item-poster", ".down-card-url", ACCESS_BOTH),
             // 欧歌/虎斑:2026-09-26 随 py 复活回归;详情形状是 module-row-info 容器文本自身(标准站是其下 p)
             new Site("ouge", "欧歌", "欧哥",
                     List.of("https://woog.nxog.eu.org", "https://woog.430520.xyz", "https://woog.nxog.fun",
                             "https://ogkk.nxog.eu.org"),
-                    null, 10, null, ".module-row-info"),
+                    null, 10, null, ".module-row-info", ACCESS_BOTH),
             // 虎斑只挂裸 IP 且入口轮流换(38.76.197.172/xhban.xyz 均 302 到 103.40.14.172:16968);
             // 2026-11-29 直连落点 16968 提首位(4567 探测 24h best),旧落点 43.248.128.118:16969 实测拒连沉底
             new Site("hban", "虎斑", "虎斑",
                     List.of("http://103.40.14.172:16968", "http://38.76.197.172:16969",
                             "http://xhban.xyz:20720", "http://xhban.xyz", "http://43.248.128.118:16969"),
-                    null, 10, null, ".module-row-info"),
+                    null, 10, null, ".module-row-info", ACCESS_BOTH),
             // 二小:2026-11-29 随玩偶配置 v4 缩池(2xiaopan.top SSL 拒/wexwp.cc DNS 死,配置已剔),唯 .one 直连实测活
             new Site("erxiao", "二小", "二小",
                     List.of("https://www.2xiaopan.one"),
-                    null, 10, null, null),
+                    null, 10, null, null, ACCESS_BOTH),
             // 蜡笔:2026-11-29 随玩偶配置 v4 缩池(xiaocgege.shop CF 409 数月未愈,配置已剔);两域直连实测活
             new Site("labi", "蜡笔", "蜡笔",
                     List.of("http://tvpanpan.site", "https://www.mmpanpan.site"),
-                    null, 10, null, null),
+                    null, 10, null, null, ACCESS_BOTH),
             // 至臻:2026-11-29 随玩偶配置 v4 复活接入(miqk.cc 时代 2026-09 实测死未接);新入口 www.mihdr.top
             // 直连实测活(200/575KB),搜索/详情与默认形状一致(module-search-item 卡片+module-row-info p);
             // 站点标题沿用花卷系模板口号,vod id 与分享链接和花卷同库(同 id 详情同 pan 链接),聚合按 link 去重;
             // py 至臻.py 4 域名唯 www 形态可达(bare mihdr.top/zhizhen1.top/miqk.cc 直连死未收,复活靠监控/py 补)
             new Site("zhizhen", "至臻", "至臻",
                     List.of("https://www.mihdr.top"),
-                    null, 10, null, null));
+                    null, 10, null, null, ACCESS_PROXY));
 
     private static final class DomainState {
         volatile List<String> ordered;
@@ -638,14 +646,18 @@ public class WanouSearchService {
         return lastProbes;
     }
 
-    /** 状态面板 DTO 形态(内部探测记录 → 公开契约,排序即采用优先级)。 */
+    /** 状态面板 DTO 形态(内部探测记录 → 公开契约,排序即采用优先级);accessMode 取站点种子里的接入方式知识。 */
     public List<WanouSiteStatus> domainStatusDtos() {
         return lastProbes.stream()
-                .map(probe -> new WanouSiteStatus(probe.siteId(), probe.siteName(),
-                        probe.bestUrl() != null, probe.bestUrl(),
-                        probe.domains().stream()
-                                .map(d -> new WanouDomainStatus(d.url(), d.ok(), d.latencyMs(), d.error()))
-                                .toList()))
+                .map(probe -> {
+                    Site site = siteById(probe.siteId());
+                    String accessMode = site == null ? ACCESS_UNKNOWN : site.accessMode();
+                    return new WanouSiteStatus(probe.siteId(), probe.siteName(),
+                            probe.bestUrl() != null, probe.bestUrl(), accessMode,
+                            probe.domains().stream()
+                                    .map(d -> new WanouDomainStatus(d.url(), d.ok(), d.latencyMs(), d.error()))
+                                    .toList());
+                })
                 .toList();
     }
 

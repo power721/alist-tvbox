@@ -94,7 +94,7 @@ class MediaSubscriptionControllerTest {
     @Test
     void wanouDomainStatusReturnsProbeSnapshot() throws Exception {
         when(wanouSearchService.domainStatusDtos()).thenReturn(List.of(
-                new WanouSiteStatus("muou", "木偶", true, "https://www.muou.asia", List.of(
+                new WanouSiteStatus("muou", "木偶", true, "https://www.muou.asia", "直连", List.of(
                         new WanouDomainStatus("https://www.muou.asia", true, 320, null),
                         new WanouDomainStatus("https://www.muou.site", false, 8000, "HTTP 504")))));
 
@@ -104,6 +104,7 @@ class MediaSubscriptionControllerTest {
                 .andExpect(jsonPath("$[0].siteName").value("木偶"))
                 .andExpect(jsonPath("$[0].ok").value(true))
                 .andExpect(jsonPath("$[0].bestUrl").value("https://www.muou.asia"))
+                .andExpect(jsonPath("$[0].accessMode").value("直连"))
                 .andExpect(jsonPath("$[0].domains[0].url").value("https://www.muou.asia"))
                 .andExpect(jsonPath("$[0].domains[0].latencyMs").value(320))
                 .andExpect(jsonPath("$[0].domains[1].error").value("HTTP 504"));
@@ -112,7 +113,7 @@ class MediaSubscriptionControllerTest {
     @Test
     void wanouDomainProbeTriggersFullProbeThenReturnsResult() throws Exception {
         when(wanouSearchService.domainStatusDtos()).thenReturn(List.of(
-                new WanouSiteStatus("wanou", "玩偶", false, null, List.of())));
+                new WanouSiteStatus("wanou", "玩偶", false, null, "都可", List.of())));
 
         mockMvc.perform(post("/api/media-subscriptions/wanou/domains/probe"))
                 .andExpect(status().isOk())
