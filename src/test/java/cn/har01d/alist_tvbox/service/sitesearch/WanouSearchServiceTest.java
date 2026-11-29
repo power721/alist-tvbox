@@ -172,10 +172,10 @@ class WanouSearchServiceTest {
         };
         WanouSearchService.Site muou = WanouSearchService.siteById("muou");
         assertEquals("<html>ok</html>", service.requestWithFailover(muou, "/index.php/vod/search/page/1/wd/x.html"));
-        // 首选域名失败后依次落到后续域名(种子序:666.666291.xyz → muou.site → muou.asia)
-        assertTrue(calls.get(0).startsWith("https://666.666291.xyz/"));
-        assertTrue(calls.get(1).startsWith("https://www.muou.site/"));
-        assertTrue(calls.get(2).startsWith("https://www.muou.asia/"));
+        // 首选域名失败后依次落到后续域名(种子序:123 → 333 → muoua.top → 666 → muou.site → muou.asia)
+        assertTrue(calls.get(0).startsWith("https://123.666291.xyz/"));
+        assertTrue(calls.get(4).startsWith("https://www.muou.site/"));
+        assertTrue(calls.get(5).startsWith("https://www.muou.asia/"));
         // 成功域名粘滞:下一次直接从 muou.asia 起步
         calls.clear();
         service.requestWithFailover(muou, "/index.php/vod/search/page/1/wd/x.html");
@@ -289,7 +289,7 @@ class WanouSearchServiceTest {
                 "<html><div class=\"module-search-item\">card</div></html>"));
     }
 
-    /** 探测打桩:muou 四个种子域名按 url 分流 —— 延迟各不相同、一枚 HTTP 504、其余站全失败(不发真实网络);
+    /** 探测打桩:muou 种子中四枚按 url 分流 —— 延迟各不相同、一枚 HTTP 504、其余域名/站全失败(不发真实网络);
      *  fetch 只认 muou.asia(验证探测重排后搜索第一发即最优域名)。 */
     private static WanouSearchService probeStubService(List<String> fetchCalls) {
         return new WanouSearchService(props(), new ObjectMapper()) {
@@ -341,11 +341,11 @@ class WanouSearchServiceTest {
         assertTrue(muou.bestUrl() != null && muou.bestUrl().endsWith("muou.asia"));
         // 探测结果按采用优先级排序:可达按延迟升序,不可达垫底(保持种子原相对顺序)
         assertEquals(List.of("https://www.muou.asia", "https://123.666291.xyz",
-                "https://www.muou.site", "https://666.666291.xyz",
-                "https://www.muoua.top", "https://333.333291.xyz"),
+                "https://www.muou.site", "https://333.333291.xyz",
+                "https://www.muoua.top", "https://666.666291.xyz"),
                 muou.domains().stream().map(WanouSearchService.DomainProbe::url).toList());
         assertTrue(muou.domains().get(0).latencyMs() <= muou.domains().get(1).latencyMs());
-        assertEquals("HTTP 504", muou.domains().get(3).error());
+        assertEquals("HTTP 504", muou.domains().get(5).error());
         // 状态快照与 DTO 形状
         assertEquals(probes.size(), service.domainStatuses().size());
         var dtos = service.domainStatusDtos();
@@ -354,11 +354,11 @@ class WanouSearchServiceTest {
         assertTrue(muouDto.bestUrl().endsWith("muou.asia"));
         assertEquals(6, muouDto.domains().size());
         assertTrue(muouDto.domains().get(3).latencyMs() >= 0);
-        // 全域名失败站点:bestUrl=null、ok=false,但域名池保持完整(快映现 5 种子)
+        // 全域名失败站点:bestUrl=null、ok=false,但域名池保持完整(快映现 6 种子)
         var kuaiying = dtos.stream().filter(d -> d.siteId().equals("kuaiying")).findFirst().orElseThrow();
         assertFalse(kuaiying.ok());
         assertNull(kuaiying.bestUrl());
-        assertEquals(5, kuaiying.domains().size());
+        assertEquals(6, kuaiying.domains().size());
         // 探测重排后搜索第一发即最优域名(自动采用,零 failover 撞墙)
         assertEquals("<html>ok</html>",
                 service.requestWithFailover(WanouSearchService.siteById("muou"),

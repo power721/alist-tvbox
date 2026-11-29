@@ -70,6 +70,12 @@ import java.util.stream.Collectors;
  * 103.40.14.172:16968(16969 入口的 302 落点,实测活 DYXS2)、快映补 103.205.254.65:15153
  * (12521 入口的另一 302 落点,实测活探速最快)、玩偶补 woggpan.333232.xyz(插在 888484 后,
  * 沙箱 CF 挑战视角用户端待验——探测按非挑战页判定,若真被挑战会自动沉底)。
+ * <p>2026-11-29 与 pan-site-monitor 合并(当日 timestamp,9 站全 success):花卷补 www.huanjuanwp.shop
+ * (实测活,搜索页海报卡片形状与主域一致)、快映补 103.40.14.172:12512(监控新落点);旧落点
+ * 43.248.128.118 双端口实测拒连沉底、木偶按监控 best=123 重排(muou.site 转 urldance 域名出售页沉底)、
+ * 闪电 shandian.blog 空回复沉底。附带事实修正:探测面板「全域名不可达」与监控「全有效」并存,根因是
+ * 出站被路由器分流到香港节点——站点封的是该出口 IP(木偶封国外 IP,代理救不活,直连是唯一路径),
+ * 非域名死活矛盾;直连修复后玩偶/木偶全池实测复活。
  *
  * <p>站点域名池 = 静态种子 ∪ 监控服务(pan-site-monitor)下发的候选(含其标记失败的域名,
  * 可能复活);本服务定时主动探测各域名可达性与延迟(判定参考自建 domain-monitor:200 且
@@ -139,11 +145,11 @@ public class WanouSearchService {
     }
 
     private static final List<Site> SITES = List.of(
-            // 木偶:2026-10-01 主入口 666.666291.xyz(服务存活,部分网络环境 nginx 444 拒连,探测自动判定);
-            // muou.site 实测 DNSPod 停放页降后
+            // 木偶:2026-11-29 随 monitor(当日数据全 success)重排,best=123.666291.xyz(0.27s)提首位,
+            // 666 降四(直连实测仍活);muou.site 实测 302 跳 urldance 域名出售页沉底,muou.asia DNS 已死垫底
             new Site("muou", "木偶", "木偶",
-                    List.of("https://666.666291.xyz", "https://www.muou.site", "https://www.muou.asia",
-                            "https://123.666291.xyz", "https://www.muoua.top", "https://333.333291.xyz"),
+                    List.of("https://123.666291.xyz", "https://333.333291.xyz", "https://www.muoua.top",
+                            "https://666.666291.xyz", "https://www.muou.site", "https://www.muou.asia"),
                     null, 10, null, null),
             new Site("duoduo", "多多", "多多",
                     List.of("https://tv.214521.xyz", "https://yydsys.de5.net", "https://tv.yydsys.cc",
@@ -154,33 +160,35 @@ public class WanouSearchService {
                     List.of("https://www.wogg.net", "https://woggpan.888484.xyz",
                             "https://woggpan.333232.xyz", "https://www.wogg.live"),
                     "/vodsearch/-------------.html?wd={keyword}&page={page}", 10, null, null),
-            // 快映:与虎斑同款裸 IP 轮换(38.76.197.172:12521 实测 302 到 43.248.128.118:12512),直连终点居首省一跳;
-            // monitor 的「小斑」键跟踪的就是这个 :12512 池(站名两个叫法),裸 IP 轮换入口靠监控下发新地址;
-            // 2026-11-25 随 py 补 12521 的另一 302 落点 103.205.254.65:15153(实测活,探速最快)
+            // 快映:与虎斑同款裸 IP 轮换(monitor「小斑」键即此池,站名两个叫法,新落点靠监控下发);
+            // 2026-11-29 随 monitor:旧落点 43.248.128.118:12512 实测拒连沉底,15153 提首位(4567 探测 24h best),
+            // +103.40.14.172:12512(监控新落点 0.12s,与虎斑落点 16968 同机不同端口)
             new Site("kuaiying", "快映", "小斑",
-                    List.of("http://43.248.128.118:12512", "http://38.76.197.172:12521",
-                            "http://103.205.254.65:15153", "http://xsayang.fun:12512",
-                            "http://103.45.162.207:12512"),
+                    List.of("http://103.205.254.65:15153", "http://103.40.14.172:12512",
+                            "http://38.76.197.172:12521", "http://xsayang.fun:12512",
+                            "http://103.45.162.207:12512", "http://43.248.128.118:12512"),
                     null, 10, null, null),
+            // 闪电:2026-11-29 shandian.blog 实测空回复(monitor 同标 FAIL)沉底,sd.sduc.site(monitor best)提首位
             new Site("shandian", "闪电", "闪电",
-                    List.of("http://shandian.blog", "http://sd.sduc.site", "http://sduc.cloud"),
+                    List.of("http://sd.sduc.site", "http://sduc.cloud", "http://shandian.blog"),
                     null, 10, null, null),
             new Site("biaoge", "表哥", null,
                     List.of("http://xn--4yqy17f.xn--yi7aa.vip:3155"),
                     null, 10, null, null),
+            // 花卷:2026-11-29 随 monitor 补第二域名 www.huanjuanwp.shop(实测活,搜索页海报卡片形状与主域一致)
             new Site("huajuan", "花卷", "花卷",
-                    List.of("https://www.hjzhencai.top"),
+                    List.of("https://www.hjzhencai.top", "https://www.huanjuanwp.shop"),
                     null, 10, ".module-card-item-poster", ".down-card-url"),
             // 欧歌/虎斑:2026-09-26 随 py 复活回归;详情形状是 module-row-info 容器文本自身(标准站是其下 p)
             new Site("ouge", "欧歌", "欧哥",
                     List.of("https://woog.nxog.eu.org", "https://woog.430520.xyz", "https://woog.nxog.fun",
                             "https://ogkk.nxog.eu.org"),
                     null, 10, null, ".module-row-info"),
-            // 虎斑只挂裸 IP 且入口轮流换(38.76.197.172/xhban.xyz 均 302 到 103.40.14.172:16968),
-            // 探测按可达性自动跟随现行入口;2026-11-25 随 py 补直连落点 103.40.14.172:16968(实测活 DYXS2)
+            // 虎斑只挂裸 IP 且入口轮流换(38.76.197.172/xhban.xyz 均 302 到 103.40.14.172:16968);
+            // 2026-11-29 直连落点 16968 提首位(4567 探测 24h best),旧落点 43.248.128.118:16969 实测拒连沉底
             new Site("hban", "虎斑", "虎斑",
-                    List.of("http://43.248.128.118:16969", "http://38.76.197.172:16969",
-                            "http://103.40.14.172:16968", "http://xhban.xyz:20720", "http://xhban.xyz"),
+                    List.of("http://103.40.14.172:16968", "http://38.76.197.172:16969",
+                            "http://xhban.xyz:20720", "http://xhban.xyz", "http://43.248.128.118:16969"),
                     null, 10, null, ".module-row-info"),
             // 二小:2026-09-26 随玩偶配置 v2 复活回归(新入口 2xiaopan.one 实测 200);蜡笔/至臻同期实测仍死未接
             new Site("erxiao", "二小", "二小",
