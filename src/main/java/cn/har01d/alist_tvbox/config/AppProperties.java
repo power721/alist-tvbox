@@ -207,9 +207,10 @@ public class AppProperties {
         private int deadLinkTtlDays = 90;
         /** 玩偶聚合搜索源(玩偶/多多/木偶等 10 站聚合,搜索+详情页提取分享链接):追剧候选池补充来源 */
         private boolean wanouEnabled = true;
-        /** 玩偶聚合:站点最新域名监控接口(可选;默认空=不拉,种子+内置探测已覆盖。pan-site-monitor
-         *  2026-09 起停更,下发域名无增量还注入死 IP,恢复更新后可显式配置启用) */
-        private String wanouMonitorUrl = "";
+        /** 玩偶聚合:站点最新域名监控接口(可选;空=不拉,种子+内置探测已覆盖。pan-site-monitor
+         *  2026-09 曾停更故 4ca14463 置空休眠;2026-11-29 恢复更新且当日数据有效(花卷/快映新域名均其先发现),
+         *  默认值恢复启用,非全量按站合并:缺失站种子原样、下发与种子并集、死域名垫底留复活) */
+        private String wanouMonitorUrl = "https://pan-site-monitor.douer.me/api/data";
         /** 玩偶聚合:内置定时域名探测(可达性+延迟,自动采用延迟最低的可达域名);监控接口仅作新域名来源 */
         private boolean wanouProbeEnabled = true;
         /** 玩偶聚合:单站每次搜索最多抓取的详情页数 */

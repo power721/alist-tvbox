@@ -71,6 +71,14 @@ class WanouSearchServiceTest {
     }
 
     @Test
+    void monitorUrlDefaultsToPanSiteMonitor() {
+        // 默认启用 pan-site-monitor(2026-11-29 恢复更新后回填默认值):非全量数据按站合并,
+        // 缺失站种子原样、下发与种子并集、死域名垫底留复活;置空即休眠(零请求)
+        assertEquals("https://pan-site-monitor.douer.me/api/data",
+                new AppProperties().getSubscription().getWanouMonitorUrl());
+    }
+
+    @Test
     void normalizeTitleStripsNoise() {
         assertEquals("难哄", WanouSearchService.normalizeTitle(" 难哄4K "));
         assertEquals("斗罗大陆", WanouSearchService.normalizeTitle("斗罗大陆·1080P（木偶）"));
