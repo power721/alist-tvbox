@@ -481,6 +481,32 @@ class TelegramServiceTest {
     }
 
     @Test
+    void listDoubanHotSkipsPlaceholderItems() {
+        // 2026-12 起豆瓣 recent_hot 列表 items 夹带无字段占位条目(空对象):
+        // 旧实现对 getMovieDetail 的 item.get("title") 直接 NPE,整个榜单 500
+        RestTemplate restTemplate = new RestTemplate();
+        MockRestServiceServer server = MockRestServiceServer.bindTo(restTemplate).build();
+        TelegramService service = createService(new AppProperties(), restTemplate, mock(TelegramChannelRepository.class));
+
+        server.expect(once(), request -> assertThat(request.getURI().getPath()).endsWith("/subject/recent_hot/tv"))
+                .andRespond(withSuccess("""
+                        {"total":2,"items":[{},
+                          {"id":"36810153","title":"测试剧",
+                           "pic":{"normal":"https://img3.doubanio.com/view/photo/s_ratio_poster/public/p1.jpg"},
+                           "rating":{"count":100,"value":7.5}},
+                          {}]}
+                        """, MediaType.APPLICATION_JSON));
+
+        var result = service.listDouban("hot_tv", "web", null, null, null, null, 1, 20);
+
+        assertThat(result.getList()).singleElement().satisfies(movie -> {
+            assertThat(movie.getVod_id()).isEqualTo("db:36810153");
+            assertThat(movie.getVod_name()).isEqualTo("测试剧");
+        });
+        server.verify();
+    }
+
+    @Test
     void listDoubanHotTvRegionUsesRecommendApiPerRegion() {
         // 与生产一致走 RestTemplateBuilder:其 uriTemplateHandler 会把 URL 模板里的 % 二次编码,
         // 早期版本传 String URL 时 tags 被编成 %25XX 乱码、豆瓣返回 total=0(地区筛选全空)

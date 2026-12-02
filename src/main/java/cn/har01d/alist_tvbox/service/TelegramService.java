@@ -905,6 +905,9 @@ public class TelegramService {
         ArrayNode items = (ArrayNode) body.get("subject_collection_items");
         for (JsonNode item : items) {
             MovieDetail movieDetail = getMovieDetail(item);
+            if (movieDetail == null) {
+                continue;
+            }
             if ("web".equals(ac)) {
                 fixCover(movieDetail);
                 movieDetail.setCate(null);
@@ -1063,6 +1066,9 @@ public class TelegramService {
         ArrayNode items = (ArrayNode) response.getBody().get("items");
         for (JsonNode item : items) {
             MovieDetail movieDetail = getMovieDetail(item);
+            if (movieDetail == null) {
+                continue;
+            }
             if ("web".equals(ac)) {
                 fixCover(movieDetail);
                 movieDetail.setCate(null);
@@ -1151,6 +1157,9 @@ public class TelegramService {
         ArrayNode items = (ArrayNode) response.getBody().get("items");
         for (JsonNode item : items) {
             MovieDetail movieDetail = getMovieDetail(item);
+            if (movieDetail == null) {
+                continue;
+            }
             if ("web".equals(ac)) {
                 fixCover(movieDetail);
                 movieDetail.setCate(null);
@@ -1211,9 +1220,14 @@ public class TelegramService {
     }
 
     private static MovieDetail getMovieDetail(JsonNode item) {
+        String title = item.path("title").asText("");
+        if (StringUtils.isEmpty(title)) {
+            // 2026-12 起 recent_hot/recommend 列表 items 夹带无字段的推广占位条目(空对象),
+            // 无标题卡片无展示价值,返回 null 由调用方跳过(实测 recent_hot/tv 第 14 位混入 {})
+            return null;
+        }
         double score = item.path("rating").path("value").asDouble(0);
         MovieDetail movieDetail = new MovieDetail();
-        String title = item.get("title").asText();
         Integer year = parseYear(item.path("year").asText(item.path("card_subtitle").asText("")));
         // rexxar 条目自带豆瓣 subject id:独立 db:{id} 类型(纯数字不嵌标题,爬虫裸拼 GET 不怕 &/# 截断),
         // 无 id 的条目才回落内嵌标题的 s: 形态
