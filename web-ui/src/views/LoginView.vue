@@ -54,7 +54,11 @@ const login = () => {
     store.role = data.authorities[0].authority
     store.admin = store.role === 'ADMIN'
     const back = (route.query.redirect as string) || (store.admin ? '/' : '/vod')
-    setTimeout(() => router.push(back), 500)
+    setTimeout(() => {
+      // App.vue 的 profiles/token 初始化在登录前已 401/403 失败,store 缺运行模式信息,
+      // 整页刷新重新初始化,避免登录后页面状态缺失
+      router.push(back).then(() => location.reload())
+    }, 500)
   })
 }
 

@@ -55,19 +55,22 @@ onMounted(() => {
     axios.get('/api/settings/install_mode').then(({ data }) => {
       store.installMode = data.value
     })
-    mounted.value = true
-    if (show.value) {
-      axios.get('/api/alist/status').then(({ data }) => {
-        store.aListStatus = data
-        show.value = show.value && data != 1
-        if (data === 1) {
-          router.push('/wait?redirect=' + route.path)
-        } else if (!store.admin && route.path === '/') {
-          router.push('/vod')
-        }
-      })
-    }
-  })
+      if (show.value) {
+        axios.get('/api/alist/status').then(({ data }) => {
+          store.aListStatus = data
+          show.value = show.value && data != 1
+          if (data === 1) {
+            router.push('/wait?redirect=' + route.path)
+          } else if (!store.admin && route.path === '/') {
+            router.push('/vod')
+          }
+        })
+      }
+    }).finally(() => {
+      // token 过期/失效(401)或未登录(403)时上面的 then 不会执行;若主区域继续被
+      // mounted 门住,401 跳转的登录页也渲染不出来,页面只剩空白。失败也放行渲染。
+      mounted.value = true
+    })
 })
 </script>
 
