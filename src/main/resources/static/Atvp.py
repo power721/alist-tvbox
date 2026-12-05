@@ -1,18 +1,21 @@
 # coding=utf-8
 import base64
+import builtins
 import hashlib
 import html
+import http.client
 import inspect
 import json
 import os
 import re
 import sys
 import threading
+import time
 import types
 from abc import ABCMeta, abstractmethod
 from importlib.machinery import SourceFileLoader
 from pathlib import Path
-from urllib.parse import unquote, urlsplit
+from urllib.parse import unquote, urljoin, urlencode, urlsplit
 from xml.etree import ElementTree
 
 import requests
@@ -22,9 +25,10 @@ from Crypto.Protocol.KDF import HKDF
 from Crypto.PublicKey import ECC
 from lxml import etree
 
-# 插件密文预热 daemon 的进程级去重(多站点 init 只起一个下载线程)
-_preheat_daemon_lock = threading.Lock()
-_preheat_daemon_started = False
+# 进程级共享状态的 sys.modules 条目名。新版宿主每个站点各执行一份 Atvp 模块副本,
+# 模块级全局互不相通;sys 全解释器唯一,跨副本去重的状态挂在它的 modules 表里。
+# 用途:插件密文预热 daemon 的进程级去重(多站点 init 只起一个下载线程)。
+_PROCESS_SCOPE = "_atvp_process_scope"
 
 # getCache/setCache/delCache 的持久化存储(进程级单例):
 # 服务端 T4 运行时由 Java 侧注入 ATVP_CACHE_FILE(按站点隔离的 JSON 文件),
@@ -201,10 +205,519 @@ class _FallbackSpider(metaclass=ABCMeta):
                 _save_kv_store(store)
 
 
+# ---- 新版宿主兼容层 ---------------------------------------------------------
+# 新版 FongMi(2026-10 运行时重构起)重写了内置 base/spider.py:fetch/post/html/regStr/
+# 缓存等旧 API 全部移除,网络改走宿主注入的 self.net(结果放 dict,不再抛连接异常),
+# 本地存储改走 self.local,本地代理入口 localProxy 改名 proxy。
+# 旧版宿主(OK影视/老 FongMi)与无宿主环境(_FallbackSpider)的基类这些 API 一应俱全,
+# 不做任何改动;这里按「宿主基类缺什么补什么」生成兼容基类,让同一份 Atvp.py 与
+# 内部爬虫在两类宿主上行为一致。
+_HOST_COMPAT_METHODS = (
+    "fetch", "post", "html",
+    "regStr", "removeHtmlTags", "cleanText",
+    "getCache", "setCache", "delCache",
+    "getProxyUrl",
+)
+_REDIRECT_STATUSES = (301, 302, 303, 307, 308)
+_MAX_REDIRECTS = 30
+
+
+class _CompatHeaders:
+    """大小写不敏感的响应头(requests.Response.headers 语义)。
+
+    宿主对重名响应头给列表,requests 侧是后者覆盖前者,取值同样取最后一个;
+    raw() 保留原始值,供 Set-Cookie 这类不可合并的头取全部。"""
+
+    def __init__(self, values):
+        self._raw = {str(key).lower(): value for key, value in (values or {}).items()}
+        self._store = {}
+        for key, value in (values or {}).items():
+            if isinstance(value, (list, tuple)):
+                value = value[-1] if value else ""
+            self._store[str(key).lower()] = (str(key), value)
+
+    def raw(self, key):
+        return self._raw.get(str(key).lower())
+
+    def __getitem__(self, key):
+        return self._store[str(key).lower()][1]
+
+    def __contains__(self, key):
+        return str(key).lower() in self._store
+
+    def __iter__(self):
+        return iter(item[0] for item in self._store.values())
+
+    def __len__(self):
+        return len(self._store)
+
+    def __bool__(self):
+        return bool(self._store)
+
+    def get(self, key, default=None):
+        item = self._store.get(str(key).lower())
+        return default if item is None else item[1]
+
+    def keys(self):
+        return [item[0] for item in self._store.values()]
+
+    def values(self):
+        return [item[1] for item in self._store.values()]
+
+    def items(self):
+        return list(self._store.values())
+
+
+class _CompatCookies(dict):
+    """按名取值的简化 cookie 容器(requests.Response.cookies 的常用子集)。"""
+
+    @staticmethod
+    def parse(values):
+        cookies = _CompatCookies()
+        if isinstance(values, str):
+            values = [values]
+        for header in values or []:
+            # 只取首个 name=value 对,属性(Path/Domain/Expires...)忽略:
+            # 旧宿主每次请求都是独立会话,cookie 本就不跨请求持久
+            name, separator, value = str(header).split(";", 1)[0].strip().partition("=")
+            if not separator or not name.strip():
+                continue
+            value = value.strip()
+            if len(value) > 1 and value[0] == '"' and value[-1] == '"':
+                value = value[1:-1]
+            cookies[name.strip()] = value
+        return cookies
+
+    def get(self, name, default=None, domain=None, path=None):
+        return dict.get(self, name, default)
+
+    def get_dict(self, domain=None, path=None):
+        return dict(self)
+
+
+class _NetResponse:
+    """宿主网络结果包装成 requests.Response 的常用子集。
+
+    旧基类的 fetch/post 强制 utf-8 解码,这里保持一致(调用方可改 encoding 后再取 text)。"""
+
+    def __init__(self, url, code, headers, history=None):
+        self.url = url
+        self.status_code = int(code or 0)
+        self.headers = _CompatHeaders(headers)
+        self.cookies = _CompatCookies.parse(self.headers.raw("Set-Cookie"))
+        self.history = history or []
+        self.encoding = "utf-8"
+        self.reason = http.client.responses.get(self.status_code, "")
+        self.elapsed = 0
+        self._content = None
+
+    @property
+    def content(self):
+        if self._content is None:
+            self._content = b"".join(self.iter_content(65536))
+            self.close()
+        return self._content
+
+    @property
+    def text(self):
+        try:
+            return str(self.content, self.encoding or "utf-8", errors="replace")
+        except LookupError:
+            return str(self.content, "utf-8", errors="replace")
+
+    @property
+    def ok(self):
+        return self.status_code < 400
+
+    def json(self, **kwargs):
+        return json.loads(self.text, **kwargs)
+
+    def iter_content(self, chunk_size=1, decode_unicode=False):
+        content, offset = self.content, 0
+        while offset < len(content):
+            yield content[offset:offset + chunk_size]
+            offset += chunk_size
+
+    def raise_for_status(self):
+        if self.status_code >= 400:
+            raise requests.exceptions.HTTPError(f"{self.status_code} Error for url: {self.url}")
+
+    def close(self):
+        pass
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc_info):
+        self.close()
+
+    def __bool__(self):
+        return self.ok
+
+    def __repr__(self):
+        return f"<_NetResponse [{self.status_code}]>"
+
+
+class _NetBuffered(_NetResponse):
+    """宿主 req 的结果:正文整体缓冲。"""
+
+    def __init__(self, url, result, history=None):
+        content = result.get("content")
+        super().__init__(url, result.get("code"), result.get("headers"), history)
+        self._content = content if isinstance(content, bytes) else str(content or "").encode("utf-8")
+
+
+class _NetStream(_NetResponse):
+    """stream=True 的响应:宿主 openStream 收到响应头即返回,正文按需分段读。
+
+    活性探测类调用只看 status_code 就 close,不会把正文也拖下来(与 requests 的
+    stream=True 一致);取 content/text 时读完整个正文并缓存。"""
+
+    def __init__(self, url, stream, history=None):
+        super().__init__(url, stream.code, stream.headers, history)
+        self._stream = stream
+
+    def iter_content(self, chunk_size=1, decode_unicode=False):
+        if self._content is not None:
+            yield from _NetResponse.iter_content(self, chunk_size, decode_unicode)
+            return
+        size = min(1048576, max(1, int(chunk_size or 1)))
+        while True:
+            try:
+                chunk = self._stream.read(size)
+            except Exception as error:
+                raise _stream_error(error) from error
+            if not chunk:
+                break
+            yield chunk
+
+    def close(self):
+        self._stream.close()
+
+
+def _timeout_millis(timeout):
+    """requests 的超时(秒;数或 (连接, 读取) 元组,None=不限)转宿主毫秒(0=不限)。"""
+    if isinstance(timeout, (tuple, list)):
+        timeout = next((value for value in reversed(timeout) if value is not None), None)
+    return 0 if timeout is None else max(0, int(float(timeout) * 1000))
+
+
+def _query_params(params):
+    """requests 的 params 语义:None 值丢弃,列表/元组值拆成同名多参数,其余转字符串。
+    非 dict(如现成的 query 串)返回 None,由调用方原样拼到地址上。"""
+    try:
+        items = params.items()
+    except AttributeError:
+        return None
+    result = {}
+    for key, value in items:
+        values = value if isinstance(value, (list, tuple)) else [value]
+        converted = [str(item) for item in values if item is not None]
+        if converted:
+            result[str(key)] = converted if isinstance(value, (list, tuple)) else converted[0]
+    return result
+
+
+def _encode_body(data, json_body):
+    """按 requests 的线上形态组请求体,返回 (body, 默认 Content-Type)。
+
+    json= 的序列化结果与 requests 逐字节一致(ensure_ascii、分隔符相同),请求体参与
+    签名的接口不受影响;dict data 走表单编码,str/bytes data 原样发送。"""
+    if json_body is not None:
+        return json.dumps(json_body, allow_nan=False), "application/json"
+    if data is None:
+        return None, None
+    if isinstance(data, str):
+        # requests 对字符串正文不带 Content-Type,宿主的原始正文必须带,取最中性的类型
+        return data, "text/plain"
+    if isinstance(data, (bytes, bytearray)):
+        return list(bytes(data)), "application/octet-stream"
+    pairs = []
+    try:
+        items = data.items() if hasattr(data, "items") else list(data)
+    except Exception:
+        items = []
+    for key, value in items:
+        values = value if isinstance(value, (list, tuple)) else [value]
+        for item in values:
+            if item is not None:
+                pairs.append((str(key), str(item)))
+    return urlencode(pairs), "application/x-www-form-urlencoded"
+
+
+def _cookie_header(host, jar, base=""):
+    """拼请求 Cookie 头:显式 Cookie 头在前,再补其中没有的 cookie。
+    jar 元素为 (域名, 名, 值);域名为空表示调用方显式传入,不限域名。"""
+    pairs = [pair.strip() for pair in str(base or "").split(";") if pair.strip()]
+    names = {pair.split("=", 1)[0].strip() for pair in pairs}
+    for cookie_host, name, value in jar:
+        if name in names or not (not cookie_host or host == cookie_host or host.endswith("." + cookie_host)):
+            continue
+        names.add(name)
+        pairs.append(f"{name}={value}")
+    return "; ".join(pairs)
+
+
+def _harvest_cookies(host, response, jar):
+    for name, value in response.cookies.items():
+        jar[:] = [item for item in jar if not (item[0] == host and item[1] == name)]
+        jar.append((host, name, value))
+
+
+def _request_error(message, timeout=None):
+    """网络失败还原成 requests 的异常类型,让爬虫里 except ConnectionError/Timeout 的
+    分支照常工作。宿主 req 把失败放进结果的 error 字段;timeout 未显式给出时按文案判断。"""
+    text = str(message or "network request failed")
+    if timeout is None:
+        timeout = "timed out" in text.lower()
+    return (requests.exceptions.Timeout if timeout else requests.exceptions.ConnectionError)(text)
+
+
+def _stream_error(error):
+    """宿主流式接口(openStream/read)抛的是 Java 异常,同样还原成 requests 的异常类型。"""
+    return _request_error(f"{type(error).__name__}: {error}", "Timeout" in type(error).__name__)
+
+
+def _host_request(spider, method, url, params=None, data=None, json_body=None, cookies=None,
+                  headers=None, timeout=5, verify=True, stream=False, allow_redirects=True):
+    net = getattr(spider, "net", None)
+    if not callable(getattr(net, "req", None)):
+        # 宿主未注入网络(如爬虫自行 new 出来、没经 Atvp 同步资源的子爬虫):退回 requests 直连
+        rsp = requests.request(method, url, params=params, data=data, json=json_body, cookies=cookies,
+                               headers=headers, timeout=timeout, verify=verify, stream=stream,
+                               allow_redirects=allow_redirects)
+        rsp.encoding = "utf-8"
+        return rsp
+
+    headers = {str(key): str(value) for key, value in (headers or {}).items() if value is not None}
+    base_cookie = next((value for key, value in headers.items() if key.lower() == "cookie"), "")
+    headers = {key: value for key, value in headers.items() if key.lower() != "cookie"}
+    jar = [("", str(key), str(value)) for key, value in (cookies or {}).items()]
+    body, content_type = _encode_body(data, json_body)
+    if content_type and not any(key.lower() == "content-type" for key in headers):
+        headers["Content-Type"] = content_type
+    query = _query_params(params)
+    if isinstance(params, str) and params:
+        url = url + (("&" if urlsplit(url).query else "?") + params)
+    timeout_ms = _timeout_millis(timeout)
+    # stream=True 走宿主的惰性流(宿主没给流接口时退回整体缓冲)
+    streaming = bool(stream) and callable(getattr(net, "openStream", None))
+    history = []
+    for _ in range(_MAX_REDIRECTS + 1):
+        host = urlsplit(url).hostname or ""
+        request_headers = dict(headers)
+        cookie = _cookie_header(host, jar, base_cookie)
+        if cookie:
+            request_headers["Cookie"] = cookie
+        options = {"method": method, "timeout": timeout_ms, "redirect": 0}
+        if not streaming:
+            options["buffer"] = 3
+        if query:
+            options["params"] = query
+        if body is not None:
+            options["body"] = body
+        if request_headers:
+            options["headers"] = request_headers
+        if streaming:
+            try:
+                response = _NetStream(url, net.openStream(url, options), history)
+            except Exception as error:
+                raise _stream_error(error) from error
+        else:
+            result = net.req(url, options)
+            if result.get("error"):
+                raise _request_error(result["error"])
+            response = _NetBuffered(url, result, history)
+        _harvest_cookies(host, response, jar)
+        # 宿主自动跟随重定向后不回跳转后的地址,所以关掉它的跟随(redirect: 0)在这里自己跟:
+        # 最终 url 与沿途 Set-Cookie 的传递都还原成 requests 的样子
+        if not allow_redirects or response.status_code not in _REDIRECT_STATUSES or "Location" not in response.headers:
+            return response
+        # 跳转响应的正文用不上,流式响应先关掉再跟
+        response.close()
+        history = history + [response]
+        url = urljoin(url, response.headers["Location"])
+        if method != "HEAD" and response.status_code not in (307, 308):
+            method, body = "GET", None
+            headers = {key: value for key, value in headers.items() if key.lower() != "content-type"}
+    response.close()
+    raise requests.exceptions.TooManyRedirects(f"Exceeded {_MAX_REDIRECTS} redirects.")
+
+
+class _MemoryLocal:
+    """宿主没注入 self.local 时的 getCache/setCache 后端:进程内字典,不持久。"""
+
+    def __init__(self):
+        self._data = {}
+
+    def get(self, key, default=None):
+        return self._data.get(key, default)
+
+    def set(self, key, value):
+        self._data[key] = value
+
+    def delete(self, key):
+        self._data.pop(key, None)
+
+
+_MEMORY_LOCAL = _MemoryLocal()
+
+
+def _host_local(spider):
+    local = getattr(spider, "local", None)
+    if callable(getattr(local, "get", None)) and callable(getattr(local, "set", None)):
+        return local
+    return _MEMORY_LOCAL
+
+
+class _HostCompat:
+    """旧宿主爬虫 API 在新版宿主上的等价实现,按需挂到兼容基类上(见 _missing_host_compat)。"""
+
+    def fetch(self, url, params=None, cookies=None, headers=None, timeout=5, verify=True, stream=False,
+              allow_redirects=True):
+        return _host_request(self, "GET", url, params=params, cookies=cookies, headers=headers,
+                             timeout=timeout, verify=verify, stream=stream, allow_redirects=allow_redirects)
+
+    def post(self, url, params=None, data=None, json=None, cookies=None, headers=None, timeout=5, verify=True,
+             stream=False, allow_redirects=True):
+        return _host_request(self, "POST", url, params=params, data=data, json_body=json, cookies=cookies,
+                             headers=headers, timeout=timeout, verify=verify, stream=stream,
+                             allow_redirects=allow_redirects)
+
+    def html(self, content):
+        return etree.HTML(content)
+
+    def regStr(self, reg, src, group=1):
+        m = re.search(reg, src)
+        src = ''
+        if m:
+            src = m.group(group)
+        return src
+
+    def removeHtmlTags(self, src):
+        clean = re.compile('<.*?>')
+        return re.sub(clean, '', src)
+
+    def cleanText(self, src):
+        clean = re.sub('[\U0001F600-\U0001F64F\U0001F300-\U0001F5FF\U0001F680-\U0001F6FF\U0001F1E0-\U0001F1FF]', '',
+                       src)
+        return clean
+
+    def getCache(self, key):
+        value = _host_local(self).get(str(key))
+        # 旧宿主语义:带 expiresAt 的字典条目到期即删
+        if isinstance(value, dict) and "expiresAt" in value:
+            try:
+                expired = int(value["expiresAt"]) < int(time.time())
+            except (TypeError, ValueError):
+                expired = False
+            if expired:
+                self.delCache(key)
+                return None
+        return value
+
+    def setCache(self, key, value):
+        if isinstance(value, (int, float)):
+            value = str(value)
+        _host_local(self).set(str(key), value)
+        return "succeed"
+
+    def delCache(self, key):
+        _host_local(self).delete(str(key))
+        return "succeed"
+
+    def getProxyUrl(self, params=None, local=True):
+        # 旧宿主两种调用形态:getProxyUrl(local) 与 getProxyUrl(params)
+        if isinstance(params, bool):
+            local, params = params, None
+        return self.proxyUrl(params, local=local)
+
+
+def _process_scope():
+    """进程级共享状态。新版宿主每个站点各执行一份 Atvp 模块副本,模块级全局互不相通;
+    sys.modules 全解释器唯一,跨副本去重的状态挂在它的私有条目上。"""
+    state = sys.modules.get(_PROCESS_SCOPE)
+    if state is None:
+        state = types.ModuleType(_PROCESS_SCOPE)
+        state.preheat_lock = threading.Lock()
+        state.preheat_started = False
+        # 并发首见时以先落位者为准
+        state = sys.modules.setdefault(_PROCESS_SCOPE, state)
+    return state
+
+
+def _positional_params(method):
+    """method 能接受的位置参数个数上限;*args 形态记为 99。"""
+    try:
+        parameters = inspect.signature(method).parameters.values()
+    except (TypeError, ValueError):
+        return 0
+    count = 0
+    for param in parameters:
+        if param.kind == inspect.Parameter.VAR_POSITIONAL:
+            return 99
+        if param.kind in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD):
+            count += 1
+    return count
+
+
+def _adapt_proxy_result(result):
+    """内部爬虫按旧契约返回的 [code, mime, body, headers?, base64旗标?] 适配新宿主:
+    第五格 base64 旗标宿主已不认,在这里解成 bytes;正文统一成 bytes/str。"""
+    if not isinstance(result, (list, tuple)) or len(result) < 3:
+        return result
+    body = result[2]
+    if len(result) > 4 and result[4] == 1 and not isinstance(body, (bytes, bytearray)):
+        text = str(body or "")
+        if "base64," in text:
+            text = text.split("base64,", 1)[1]
+        text = text.strip()
+        body = base64.b64decode(text + "=" * (-len(text) % 4))
+    elif isinstance(body, memoryview):
+        body = body.tobytes()
+    elif isinstance(body, bytearray):
+        body = bytes(body)
+    elif body is None:
+        body = b""
+    adapted = [result[0], result[1], body]
+    if len(result) > 3:
+        headers = result[3]
+        adapted.append(dict(headers) if isinstance(headers, (list, tuple)) else headers)
+    return adapted
+
+
+def _make_inner_import(inner_base):
+    """内部爬虫模块的 __import__:把 base / base.spider 指向兼容基类,其余交给标准导入。"""
+    real_import = builtins.__import__
+    base_module = types.ModuleType("base")
+    spider_module = types.ModuleType("base.spider")
+    spider_module.Spider = inner_base
+    base_module.spider = spider_module
+
+    def _import(name, globals=None, locals=None, fromlist=(), level=0):
+        if level == 0 and (name == "base" or name.startswith("base.")):
+            return spider_module if fromlist and name != "base" else base_module
+        return real_import(name, globals, locals, fromlist, level)
+
+    return _import
+
+
+def _missing_host_compat(host_spider):
+    return [name for name in _HOST_COMPAT_METHODS if not hasattr(host_spider, name)]
+
+
 try:
     from base.spider import Spider as HostSpider
 except Exception:
     HostSpider = _FallbackSpider
+# 宿主基类缺旧 API(新版 FongMi)时补齐;内部爬虫 from base.spider import Spider 拿到的
+# 仍是宿主原基类,同样缺,装载时把该导入重定向到补齐后的基类(_INNER_IMPORT)。
+_missing = _missing_host_compat(HostSpider)
+_INNER_IMPORT = None
+if _missing:
+    HostSpider = type(HostSpider)("_AtvpCompatSpider", (HostSpider,),
+                                  {name: getattr(_HostCompat, name) for name in _missing})
+    _INNER_IMPORT = _make_inner_import(HostSpider)
 
 
 class _ModuleFilter:
@@ -280,6 +793,7 @@ class Spider(HostSpider):
         source_text = package_text if self._is_raw_source(payload) else self._decrypt_secspider_source(package_text)
         spider_cls = self._load_inner_spider_class(source_text)
         self._inner = spider_cls()
+        self._share_host_resources(self._inner)
         # 宿主标记: inner 据此感知自己运行在 TVBox(Atvp)环境。
         # 如红果据此在 playerContent 里经 hgdanmaku:// 标记下发弹幕(由 spring.jar
         # VideoStreamProxy 原生拉取), atv-player 直载宿主不打标记, 走 danmakuContent。
@@ -295,6 +809,14 @@ class Spider(HostSpider):
         if self._inner is not None and hasattr(self._inner, "getName"):
             return self._inner.getName()
         return self.name
+
+    def _share_host_resources(self, inner):
+        """新版宿主把网络/本地存储/JS/对话框以实例属性注入蜘蛛,宿主代建的子爬虫
+        (loadSpider)由宿主同步一份;inner 是这里自己构造的,不经宿主注册,手动同步。
+        旧宿主没有这些属性,循环体不执行。"""
+        for name in ("net", "local", "js", "dialog", "siteKey"):
+            if hasattr(self, name):
+                setattr(inner, name, getattr(self, name))
 
     def _category_mode_enabled(self):
         if self._inner is None:
@@ -449,17 +971,20 @@ class Spider(HostSpider):
 
     def _start_preheat_daemon(self, payload):
         """Python 原生运行模式不经 spring.jar,Atvp 自己拉清单预下载兜底;
-        PyProxy 模式下 jar 已预热过,这里命中缓存即秒回,重复下载无害。"""
-        global _preheat_daemon_started
+        PyProxy 模式下 jar 已预热过,这里命中缓存即秒回,重复下载无害。
+
+        去重是进程级的:新版宿主每个站点各持一份 Atvp 模块副本,模块级标记挡不住
+        多站点并发 init 各起一个下载线程(全局搜索时尤其明显)。"""
         if not isinstance(payload, dict):
             return
         manifest = str(payload.get("preheatUrl") or "").strip()
         if not manifest or not self._is_remote_source(manifest):
             return
-        with _preheat_daemon_lock:
-            if _preheat_daemon_started:
+        state = _process_scope()
+        with state.preheat_lock:
+            if state.preheat_started:
                 return
-            _preheat_daemon_started = True
+            state.preheat_started = True
         threading.Thread(target=self._preheat_worker, args=(manifest,), daemon=True).start()
 
     def _preheat_worker(self, manifest):
@@ -697,6 +1222,9 @@ class Spider(HostSpider):
     def _load_inner_spider_class(self, source_text):
         module = types.ModuleType("atvp_inner_spider")
         module.__file__ = "<atvp-inner>"
+        if _INNER_IMPORT is not None:
+            # 内部爬虫的 from base.spider import Spider 改拿兼容基类
+            module.__dict__["__builtins__"] = dict(vars(builtins), __import__=_INNER_IMPORT)
         exec(compile(source_text, module.__file__, "exec"), module.__dict__)
         spider_cls = getattr(module, "Spider", None)
         if spider_cls is None:
@@ -1850,11 +2378,16 @@ class Spider(HostSpider):
     def localProxy(self, param):
         return self._require_inner().localProxy(param)
 
+    def proxy(self, params):
+        # 新版宿主的本地代理入口(旧版叫 localProxy):内部爬虫仍是旧契约,转接并适配返回值
+        return _adapt_proxy_result(self.localProxy(params))
+
     def isVideoFormat(self, url):
-        return self._require_inner().isVideoFormat(url)
+        # 新版宿主要求严格 bool(内部爬虫不覆写时旧基类返回 None)
+        return bool(self._require_inner().isVideoFormat(url))
 
     def manualVideoCheck(self):
-        return self._require_inner().manualVideoCheck()
+        return bool(self._require_inner().manualVideoCheck())
 
     def action(self, action):
         return self._require_inner().action(action)
@@ -1881,11 +2414,17 @@ class Spider(HostSpider):
             return self._inner.getDependence()
         return []
 
-    def danmaku(self):
-        inner = self._require_inner()
+    def danmaku(self, *args):
+        inner_danmaku = getattr(self._require_inner(), "danmaku", None)
+        if args:
+            # 新版宿主的直播弹幕流协议 danmaku(id, emit),与旧版无参的「是否支持弹幕」
+            # 声明不是一回事:内部爬虫实现了新签名才转接,否则按宿主基类的口径拒绝
+            if callable(inner_danmaku) and _positional_params(inner_danmaku) >= 2:
+                return inner_danmaku(*args)
+            raise NotImplementedError("Spider does not support live danmaku")
         enabled = False
-        if hasattr(inner, "danmaku"):
-            enabled = bool(inner.danmaku())
+        if callable(inner_danmaku) and _positional_params(inner_danmaku) in (0, 99):
+            enabled = bool(inner_danmaku())
         context = self._build_filter_context("danmaku")
         for filter_item in self._filters:
             if not self._filter_supports(filter_item, "danmaku"):

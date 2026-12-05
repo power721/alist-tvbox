@@ -1,5 +1,6 @@
 import hashlib
 import json
+import sys
 import tempfile
 import unittest
 from importlib.machinery import SourceFileLoader
@@ -24,7 +25,7 @@ class Response:
 class TestAtvpPreheat(unittest.TestCase):
     def setUp(self):
         Spider._instance = None
-        MODULE._preheat_daemon_started = False
+        sys.modules.pop("_atvp_process_scope", None)
         self.spider = Spider()
         self.tmp = tempfile.TemporaryDirectory()
         # 直接给已解析形态的目录(非空字符串缓存生效;空串=非 Chaquopy 环境关闭缓存)
@@ -32,7 +33,7 @@ class TestAtvpPreheat(unittest.TestCase):
 
     def tearDown(self):
         Spider._instance = None
-        MODULE._preheat_daemon_started = False
+        sys.modules.pop("_atvp_process_scope", None)
         self.tmp.cleanup()
 
     def cache_file(self, url):
