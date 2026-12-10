@@ -185,6 +185,20 @@ class OfflineDownloadServiceTest {
         verify(settingRepository, never()).save(any(Setting.class));
     }
 
+    /** #1101:handler 漏收口的非领域异常不得炸掉启动链路(ShareService.setup → 容器起不来)。 */
+    @Test
+    void syncConfiguredTempDirOnStartupShouldSwallowUnexpectedException() {
+        DriverAccount account = account(12, DriverType.PAN115, "startup-parent-id");
+        when(settingRepository.findById("offline_download_config"))
+                .thenReturn(Optional.of(new Setting("offline_download_config", "{\"enabled\":true,\"driverType\":\"PAN115\",\"accountId\":12,\"offlineFolderId\":\"stale-folder-id\"}")));
+        when(driverAccountRepository.findById(12)).thenReturn(Optional.of(account));
+        when(pan115Handler.ensureOfflineFolder(account)).thenThrow(new RuntimeException("400 Bad Request"));
+
+        service.syncConfiguredTempDirOnStartup();
+
+        verify(settingRepository, never()).save(any(Setting.class));
+    }
+
     @Test
     void downloadPathShouldReturnOfflineTargetPath() {
         DriverAccount account = account(12, DriverType.PAN115, "3142159731515950166");

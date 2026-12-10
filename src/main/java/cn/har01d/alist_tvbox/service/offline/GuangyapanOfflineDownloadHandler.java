@@ -17,6 +17,7 @@ import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.HttpClientErrorException;
+import org.springframework.web.client.HttpStatusCodeException;
 import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestTemplate;
 
@@ -201,6 +202,8 @@ public class GuangyapanOfflineDownloadHandler implements OfflineDownloadHandler 
             log.info("guangyapan token expired, refreshing for accountId={}", account.getId());
             String newToken = refreshToken(account);
             return exchange(url, method, newToken, body);
+        } catch (RestClientException e) {
+            throw new BadRequestException("光鸭云盘接口请求失败: " + e.getMessage(), e);
         }
     }
 
@@ -244,7 +247,15 @@ public class GuangyapanOfflineDownloadHandler implements OfflineDownloadHandler 
         );
         HttpEntity<Map<String, Object>> entity = new HttpEntity<>(body, headers);
 
-        ResponseEntity<String> response = restTemplate.exchange(TOKEN_URL, HttpMethod.POST, entity, String.class);
+        ResponseEntity<String> response;
+        try {
+            response = restTemplate.exchange(TOKEN_URL, HttpMethod.POST, entity, String.class);
+        } catch (HttpStatusCodeException e) {
+            // 400 invalid_grant = refresh token 也失效,只能重新登录;不得裸抛 Rest 异常炸启动链路(#1101)
+            log.warn("guangyapan token refresh failed for accountId={}: {} {}", account.getId(),
+                    e.getStatusCode(), e.getResponseBodyAsString());
+            throw new BadRequestException("光鸭云盘Token刷新失败，请重新登录", e);
+        }
         ObjectNode json = parseJsonBody(response.getBody(), TOKEN_URL);
 
         String newAccessToken = json.path("access_token").asText("");

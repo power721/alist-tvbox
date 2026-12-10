@@ -289,6 +289,10 @@ public class OfflineDownloadService {
             refreshOfflineFolderId(config.accountId());
         } catch (BadRequestException e) {
             log.debug("skip syncing offline folder on startup: {}", e.getMessage());
+        } catch (Exception e) {
+            // 启动同步是尽力而为:offlineFolderId 已持久化,同步失败只影响校验;
+            // 兜底防 handler 漏收口的异常炸掉 ShareService.setup 导致容器起不来(#1101)
+            log.warn("skip syncing offline folder on startup: {}", e.getMessage(), e);
         }
     }
 
