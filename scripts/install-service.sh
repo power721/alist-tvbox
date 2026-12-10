@@ -11,7 +11,7 @@ CYAN='\e[36m'
 NC='\e[0m'
 
 # ========== 变量定义 ==========
-SCRIPT_VERSION="v1.1"
+SCRIPT_VERSION="v1.2"
 LOG_FILE="/opt/atv/log/upgrade.log"
 mkdir -p "$(dirname "$LOG_FILE")"
 echo "===== 升级日志 $(date '+%F %T') =====" > "$LOG_FILE"
@@ -151,15 +151,26 @@ if [ -n "${GH_PROXY:-}" ]; then
   log "$YELLOW" "已启用 GitHub 下载代理: ${GH_PREFIX}"
 fi
 
-[ "$LOCAL_VERSION1" != "$VERSION1" ] && {
+# 注意: 必须用 if 而不是 [ ] && { } — 后者会让 set -e 失效, 下载失败后脚本会继续执行并删除旧程序
+if [ "$LOCAL_VERSION1" != "$VERSION1" ]; then
   log "$YELLOW" "升级 AList TvBox: $LOCAL_VERSION1 -> $VERSION1"
-  wget "${GH_PREFIX}https://github.com/power721/alist-tvbox/releases/download/${VERSION1}/atv.tar.gz" -O atv.tgz && tar xf atv.tgz
-}
+  if ! wget "${GH_PREFIX}https://github.com/power721/alist-tvbox/releases/download/${VERSION1}/atv.tar.gz" -O atv.tgz; then
+    log "$RED" "AList TvBox ${VERSION1} 下载失败(404 表示该版本未发布服务器版 atv.tar.gz),已中止,旧程序未受影响。"
+    exit 1
+  fi
+  tar xf atv.tgz || { log "$RED" "atv.tar.gz 解压失败,已中止,旧程序未受影响。"; exit 1; }
+  [ -s atv ] || { log "$RED" "atv.tar.gz 中缺少 atv 程序,已中止,旧程序未受影响。"; exit 1; }
+fi
 
-[ "$LOCAL_VERSION2" != "$VERSION2" ] && {
+if [ "$LOCAL_VERSION2" != "$VERSION2" ]; then
   log "$YELLOW" "升级 Power AList: $LOCAL_VERSION2 -> $VERSION2"
-  wget "${GH_PREFIX}https://github.com/power721/PowerList/releases/download/${VERSION2}/alist-linux-musl-${ARCH}.tar.gz" -O alist.tgz && tar xf alist.tgz
-}
+  if ! wget "${GH_PREFIX}https://github.com/power721/PowerList/releases/download/${VERSION2}/alist-linux-musl-${ARCH}.tar.gz" -O alist.tgz; then
+    log "$RED" "Power AList ${VERSION2} 下载失败,已中止,旧程序未受影响。"
+    exit 1
+  fi
+  tar xf alist.tgz || { log "$RED" "alist.tgz 解压失败,已中止,旧程序未受影响。"; exit 1; }
+  [ -s alist ] || { log "$RED" "alist.tgz 中缺少 alist 程序,已中止,旧程序未受影响。"; exit 1; }
+fi
 
 # ========== 生成 systemd 服务 ==========
 cat <<EOF > atv.service
@@ -186,22 +197,21 @@ sudo systemctl daemon-reload
 sudo systemctl stop atv.service || echo ""
 
 # ========== 安装 AList TvBox ==========
-[ "$LOCAL_VERSION1" != "$VERSION1" ] && {
+# 注意: 不先 rm 旧程序 — install 失败时保留旧程序, 避免服务变 203/EXEC
+if [ "$LOCAL_VERSION1" != "$VERSION1" ]; then
   log "$YELLOW" "安装新版本 ATV..."
-  sudo rm -f /opt/atv/atv
   sudo install -m 755 -o "$USER" -g "$GROUP" atv /opt/atv/atv
   echo "$VERSION1" > /opt/atv/data/app_version
-}
+fi
 
 # ========== 安装 Power AList ==========
-[ "$LOCAL_VERSION2" != "$VERSION2" ] && {
+if [ "$LOCAL_VERSION2" != "$VERSION2" ]; then
   log "$YELLOW" "安装新版本 AList..."
-  sudo rm -f /opt/atv/alist/alist
   sudo install -m 755 -o "$USER" -g "$GROUP" alist /opt/atv/alist/alist
   cd /opt/atv/alist
-  ./alist admin > /opt/atv/log/init.log 2>&1
+  ./alist admin > /opt/atv/log/init.log 2>&1 || log "$YELLOW" "alist admin 执行失败,详见 /opt/atv/log/init.log"
   echo "$VERSION2" > /opt/atv/alist/data/version
-}
+fi
 
 # ========== 启动服务 ==========
 sudo systemctl enable atv.service
