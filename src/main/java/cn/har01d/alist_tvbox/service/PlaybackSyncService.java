@@ -436,6 +436,23 @@ public class PlaybackSyncService {
             return;
         }
         List<History> histories = findByIdentity(uid, syncScope, sourceKind, in.getSourceKey(), in.getVodId());
+        // ── 孪生重定向(与 upsert 折叠对称)──
+        // 未注册的自定义形态 externalId(如 kkdy-…)在安卓 syncer 端判不出插件身份,删除以
+        // site 身份上报:site 墓碑挡不住 spider_plugin 的后续上报 → 记录被 atv-player 复活。
+        // site 删除遇到同身份插件行时重定向到插件身份;反向删除顺带清掉 site 孪生残留,
+        // 避免只删一半留下幽灵重复条目。
+        if (KIND_SITE.equals(sourceKind)) {
+            List<History> pluginTwins = findByIdentity(uid, syncScope, KIND_SPIDER_PLUGIN, in.getSourceKey(), in.getVodId());
+            if (!pluginTwins.isEmpty()) {
+                sourceKind = KIND_SPIDER_PLUGIN;
+                histories = mergeTwins(histories, pluginTwins);
+            }
+        } else if (KIND_SPIDER_PLUGIN.equals(sourceKind)) {
+            List<History> siteTwins = findByIdentity(uid, syncScope, KIND_SITE, in.getSourceKey(), in.getVodId());
+            if (!siteTwins.isEmpty()) {
+                histories = mergeTwins(histories, siteTwins);
+            }
+        }
         List<PlaybackTombstone> tombstones = findTombsByIdentity(uid, syncScope, sourceKind, in.getSourceKey(), in.getVodId());
         PlaybackTombstone tomb = newestTombstone(tombstones);
         if (isDeleteEcho(tomb)) {
@@ -505,6 +522,16 @@ public class PlaybackSyncService {
         if (!stale.isEmpty()) {
             historyRepository.deleteAll(stale);
         }
+    }
+
+    /** 删除路径的孪生合并:两类身份的行一并进入删除候选。 */
+    private List<History> mergeTwins(List<History> rows, List<History> twins) {
+        if (rows.isEmpty()) {
+            return twins;
+        }
+        List<History> merged = new ArrayList<>(rows);
+        merged.addAll(twins);
+        return merged;
     }
 
     /**

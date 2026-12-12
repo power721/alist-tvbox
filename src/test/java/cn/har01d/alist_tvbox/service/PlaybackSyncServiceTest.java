@@ -1273,6 +1273,63 @@ class PlaybackSyncServiceTest {
         assertThat(savedHistory().getSourceKind()).isEqualTo("site");
     }
 
+    /**
+     * 删除路径重定向:安卓宿主未注册自定义形态 externalId(如 kkdy-…)时,删除以 site
+     * 身份上报,site 墓碑挡不住 atv-player 的 spider_plugin 上报 → 删除后复活。
+     * site 删除找不到行而存在插件孪生行时,必须重定向到插件身份。
+     */
+    @Test
+    void siteDeleteRetargetsToPluginTwinIdentity() {
+        History pluginRow = history("kkdy-c1v261109-video", "417707", 500);
+        pluginRow.setSourceKind("spider_plugin");
+        when(historyRepository.findAllByUidAndSourceKindAndSourceKeyAndVodId(UID, "site",
+                "kkdy-c1v261109-video", "417707")).thenReturn(List.of());
+        when(historyRepository.findAllByUidAndSourceKindAndSourceKeyAndVodId(UID, "spider_plugin",
+                "kkdy-c1v261109-video", "417707")).thenReturn(List.of(pluginRow));
+
+        service.delete(UID, null, deleteInput(Map.of("scope", "item", "sourceKind", "site",
+                "sourceKey", "kkdy-c1v261109-video", "vodId", "417707", "deletedAt", 2000)));
+
+        assertThat(deletedRows()).containsExactly(pluginRow);
+        assertThat(savedTombstone().getSourceKind()).isEqualTo("spider_plugin");
+    }
+
+    /** 孪生双行并存(site+plugin)时按 site 删除:两行一并清除,墓碑挂插件身份。 */
+    @Test
+    void siteDeleteSweepsBothTwinRowsWhenBothExist() {
+        History pluginRow = history("kkdy-c1v261109-video", "417707", 500);
+        pluginRow.setSourceKind("spider_plugin");
+        History siteTwin = history("kkdy-c1v261109-video", "417707", 500);
+        when(historyRepository.findAllByUidAndSourceKindAndSourceKeyAndVodId(UID, "site",
+                "kkdy-c1v261109-video", "417707")).thenReturn(List.of(siteTwin));
+        when(historyRepository.findAllByUidAndSourceKindAndSourceKeyAndVodId(UID, "spider_plugin",
+                "kkdy-c1v261109-video", "417707")).thenReturn(List.of(pluginRow));
+
+        service.delete(UID, null, deleteInput(Map.of("scope", "item", "sourceKind", "site",
+                "sourceKey", "kkdy-c1v261109-video", "vodId", "417707", "deletedAt", 2000)));
+
+        assertThat(deletedRows()).containsExactlyInAnyOrder(pluginRow, siteTwin);
+        assertThat(savedTombstone().getSourceKind()).isEqualTo("spider_plugin");
+    }
+
+    /** 反向:插件身份删除顺带清掉 site 孪生残留,避免只删一半留下幽灵重复条目。 */
+    @Test
+    void pluginDeleteSweepsSiteTwinRows() {
+        History pluginRow = history("kkdy-c1v261109-video", "417707", 500);
+        pluginRow.setSourceKind("spider_plugin");
+        History siteTwin = history("kkdy-c1v261109-video", "417707", 500);
+        when(historyRepository.findAllByUidAndSourceKindAndSourceKeyAndVodId(UID, "spider_plugin",
+                "kkdy-c1v261109-video", "417707")).thenReturn(List.of(pluginRow));
+        when(historyRepository.findAllByUidAndSourceKindAndSourceKeyAndVodId(UID, "site",
+                "kkdy-c1v261109-video", "417707")).thenReturn(List.of(siteTwin));
+
+        service.delete(UID, null, deleteInput(Map.of("scope", "item", "sourceKind", "spider_plugin",
+                "sourceKey", "kkdy-c1v261109-video", "vodId", "417707", "deletedAt", 2000)));
+
+        assertThat(deletedRows()).containsExactlyInAnyOrder(pluginRow, siteTwin);
+        assertThat(savedTombstone().getSourceKind()).isEqualTo("spider_plugin");
+    }
+
     // ── 孪生折叠:存量清理 ────────────────────────────────────────────────
 
     /** 启动/每日清理:同身份的 site+spider_plugin 双行收敛到 spider_plugin,删除回灌行。 */
