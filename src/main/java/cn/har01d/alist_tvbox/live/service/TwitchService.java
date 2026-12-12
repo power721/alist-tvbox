@@ -145,7 +145,7 @@ public class TwitchService implements LivePlatform {
         MovieList result = new MovieList();
         List<MovieDetail> list = new ArrayList<>();
 
-        // 匿名 GQL 的 cursor 翻页会返回空(带 token 才可用),单次拉 100 条一页展示,与 CcService 模式一致
+        // 匿名 GQL 的 cursor 翻页会返回空(带 token 才可用),单次拉 100 条一页展示(历史 CcService 同款单页模式)
         if (pg == null || pg == 1) {
             JsonNode edges = gql(request("DirectoryPage_Game", HASH_DIRECTORY, directoryVariables(slug, 100)))
                     .path("data").path("game").path("streams").path("edges");

@@ -37,7 +37,6 @@ import java.util.concurrent.TimeUnit;
 public class LiveProxyService {
     private static final String KUGOU_MEDIA_HOST = ".liveplay.live.kugou.com";
     private static final String INKE_MEDIA_HOST = ".ikstatic.cn";
-    private static final String LOOK_MEDIA_HOST = ".live.126.net";
     private static final String YY_MEDIA_HOST = ".yy.com";
     /** B站视频 CDN 域族:upos 镜像/PCDN(mcdn*.bilivideo.cn、*.szbdyd.com)全覆盖。 */
     private static final String[] BILI_MEDIA_HOSTS = {".bilivideo.com", ".bilivideo.cn", ".szbdyd.com"};
@@ -50,14 +49,12 @@ public class LiveProxyService {
     // @Lazy 类代理需运行期生成 CGLIB 类,native image 下无反射注册直接启动失败
     private final ObjectProvider<KugouLiveService> kugouLiveService;
     private final ObjectProvider<InkeService> inkeService;
-    private final ObjectProvider<LookLiveService> lookService;
     private final ObjectProvider<YyService> yyService;
     private final ObjectProvider<DouyuService> douyuService;
 
     public LiveProxyService(SubscriptionService subscriptionService, AppProperties appProperties,
                             ObjectProvider<KugouLiveService> kugouLiveService,
                             ObjectProvider<InkeService> inkeService,
-                            ObjectProvider<LookLiveService> lookService,
                             ObjectProvider<YyService> yyService,
                             ObjectProvider<DouyuService> douyuService) {
         this.okHttpClient = new OkHttpClient.Builder()
@@ -71,7 +68,6 @@ public class LiveProxyService {
         this.appProperties = appProperties;
         this.kugouLiveService = kugouLiveService;
         this.inkeService = inkeService;
-        this.lookService = lookService;
         this.yyService = yyService;
         this.douyuService = douyuService;
     }
@@ -143,22 +139,6 @@ public class LiveProxyService {
                     () -> uid == null ? null : inkeService.getObject().renewStreamUrl(uid));
             return;
         }
-        if (isLookStream(target) && request.getParameter("look") != null) {
-            // LOOK 地址含场次 hash,换场次/重推后旧地址 404(detail 15 分钟缓存放大):
-            // 清单请求每次重取房间当前地址(HLS 天然续租);分片经 rewrite 生成的代理地址不带
-            // look 参数,落到下方通用转发,不产生多余重签
-            String roomId = request.getParameter("look");
-            boolean hls = target.contains(".m3u8");
-            String fresh = lookService.getObject().renewStreamUrl(roomId, hls);
-            String url = fresh == null ? target : fresh;
-            if (hls) {
-                proxyManifest(url, response, "https://look.163.com/");
-            } else {
-                proxyWithRenew(url, response, "https://look.163.com/",
-                        () -> lookService.getObject().renewStreamUrl(roomId, false));
-            }
-            return;
-        }
         if (isYyStream(target) && request.getParameter("yy") != null) {
             // YY 流地址签名 t 租约仅约 10 分钟(detail 15 分钟缓存内必然过期):
             // 每次连接先重取房间当前地址(HLS 天然续租);分片经 rewrite 生成的代理地址不带
@@ -220,7 +200,7 @@ public class LiveProxyService {
         }
     }
 
-    /** 拉取 m3u8 清单并写出(分片地址重写为本代理地址),供通用转发与 LOOK 重取清单两条路径复用。 */
+    /** 拉取 m3u8 清单并写出(分片地址重写为本代理地址),供通用转发与 YY 重取清单两条路径复用。 */
     private void proxyManifest(String url, HttpServletResponse response, String referer) throws IOException {
         Request.Builder builder = new Request.Builder().url(url)
                 .header("User-Agent", Constants.USER_AGENT);
@@ -265,10 +245,6 @@ public class LiveProxyService {
 
     static boolean isInkeStream(String target) {
         return hostMatches(target, INKE_MEDIA_HOST);
-    }
-
-    static boolean isLookStream(String target) {
-        return hostMatches(target, LOOK_MEDIA_HOST);
     }
 
     static boolean isYyStream(String target) {

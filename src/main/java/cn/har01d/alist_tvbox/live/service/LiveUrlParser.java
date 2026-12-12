@@ -70,11 +70,6 @@ public final class LiveUrlParser {
         if (isHost(host, "live.bilibili.com")) {
             return new String[]{"bili", roomId};
         }
-        if (isHost(host, "cc.163.com")) {
-            // /user/{cuteid} 是主播空间页,cuteid 与房间 id 同值,可当房间号使用
-            String userId = "user".equals(roomId) ? segment(segments, 1) : roomId;
-            return userId == null ? null : new String[]{"cc", userId};
-        }
         if (isHost(host, "live.kuaishou.com") || isHost(host, "live.kuaishou.cn")) {
             // 快手房间页固定为 /u/{主播id},首段 "u" 不是房间号
             String userId = "u".equals(roomId) ? segment(segments, 1) : null;
@@ -105,8 +100,6 @@ public final class LiveUrlParser {
             case "huya" -> "https://www.huya.com/" + roomId;
             case "douyu" -> "https://www.douyu.com/" + roomId;
             case "bili" -> "https://live.bilibili.com/" + roomId;
-            // CC 房间直链 /{id}/ 会被官方前端重定向到首页,主播空间页 /user/{id}/ 可直达且含"Ta的直播房间"入口
-            case "cc" -> "https://cc.163.com/user/" + roomId + "/";
             // 快手房间页按主播 id 展示,与 parse 的 /u/{id} 规则一致
             case "ks" -> "https://live.kuaishou.com/u/" + roomId;
             case "douyin" -> "https://live.douyin.com/" + roomId;

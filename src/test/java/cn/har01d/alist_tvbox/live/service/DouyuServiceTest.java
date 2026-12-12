@@ -62,11 +62,14 @@ class DouyuServiceTest {
         assertTrue(DouyuService.isEncryptionKeyUsable(key, 1790000000L));
         // 过期前 30s 内不可用
         assertFalse(DouyuService.isEncryptionKeyUsable(key, 1790000580L));
-        // 关键字段缺失/enc_time 越界
+        // 关键字段缺失/enc_time 越界(上限 4096:算法支持任意正轮数,超界为防御性 CPU 界)
         assertFalse(DouyuService.isEncryptionKeyUsable(objectMapper.readTree(
                 "{\"key\":\"k\",\"rand_str\":\"r\",\"enc_time\":1,\"expire_at\":1790000600}"), 1790000000L));
-        assertFalse(DouyuService.isEncryptionKeyUsable(objectMapper.readTree(
+        // 超出 legacy 16 轮的描述符平台已实际下发,按上游 5e699a378 放宽后可用
+        assertTrue(DouyuService.isEncryptionKeyUsable(objectMapper.readTree(
                 "{\"key\":\"k\",\"rand_str\":\"r\",\"enc_time\":17,\"expire_at\":1790000600,\"enc_data\":\"e\"}"), 1790000000L));
+        assertFalse(DouyuService.isEncryptionKeyUsable(objectMapper.readTree(
+                "{\"key\":\"k\",\"rand_str\":\"r\",\"enc_time\":4097,\"expire_at\":1790000600,\"enc_data\":\"e\"}"), 1790000000L));
         // 空节点(接口返回无 data)不可用
         assertFalse(DouyuService.isEncryptionKeyUsable(objectMapper.missingNode(), 1790000000L));
     }

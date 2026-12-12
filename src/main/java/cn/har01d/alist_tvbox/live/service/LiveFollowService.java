@@ -496,8 +496,12 @@ public class LiveFollowService {
         return info != null && StringUtils.isNotBlank(info.getVod_play_url());
     }
 
-    /** 已下线平台(服务已移除)的展示名:历史关注行仍可读,pure_live 3.1.6 同款「已下线」口径。 */
-    private static final Map<String, String> RETIRED_PLATFORMS = Map.of("huajiao", "花椒(已下线)");
+    /** 已下线平台(服务已移除)的展示名:历史关注行仍可读,pure_live 同款「已下线」口径。
+     *  CC 2026-08-31 停运(官网下线)、LOOK 2026-11-01 停止开播,均随 pure_live v2 下架。 */
+    private static final Map<String, String> RETIRED_PLATFORMS = Map.of(
+            "huajiao", "花椒(已下线)",
+            "cc", "网易CC(已下线)",
+            "look", "LOOK直播(已下线)");
 
     private String platformName(String type) {
         LivePlatform platform = findPlatform(type);

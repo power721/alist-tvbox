@@ -303,7 +303,7 @@ public class HuyaService implements LivePlatform {
                         url += "?ratio=";
                     }
                     url += "&cdn=" + cdn + "&name=" + streamName + "&uid=" + puid;
-                    String qualityName = bitRateInfo.getSDisplayName();
+                    String qualityName = qualityLabel(bitRateInfo.getSDisplayName(), bitRate);
                     // 4K 是 VIP 房间专属档位且播放需要虎牙 VIP 会员身份,普通用户选中只会 403;"4K HDR" 形态已被 HDR 过滤覆盖
                     if (!qualityName.contains("HDR") && !qualityName.equals("4K")) {
                         urls.add(qualityName + "$" + buildProxyUrl(url));
@@ -314,6 +314,14 @@ public class HuyaService implements LivePlatform {
         }
         movieDetail.setVod_play_from(String.join("$$$", playFrom));
         movieDetail.setVod_play_url(String.join("$$$", playUrl));
+    }
+
+    /** 档位展示名:虎牙偶发下发空 sDisplayName 档位(pure_live 5e699a378 同款),按码率兜底命名,不产出空名线路。 */
+    static String qualityLabel(String displayName, int bitRate) {
+        if (displayName != null && !displayName.isBlank()) {
+            return displayName;
+        }
+        return bitRate >= 1000 ? bitRate / 1000 + " Mbps" : (bitRate > 0 ? bitRate + " Kbps" : "原画");
     }
 
     // 虎牙部分 CDN 边缘节点会无视 Accept-Encoding 直接返回 gzip 响应，HttpURLConnection 不会自动解压

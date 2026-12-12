@@ -5,7 +5,7 @@ import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.springframework.boot.restclient.RestTemplateBuilder;
 
 /**
- * pure_live 同源新平台端到端探针(诊断用,默认不跑):真实驱动六个新 Service 的
+ * pure_live 同源新平台端到端探针(诊断用,默认不跑):真实驱动五个新 Service 的
  * home/category/list/search/detail 全链路,验证接口存活与播放地址产出。
  * <pre>
  * mvn test -Dtest=NewLivePlatformProbeTest -Dlive.probe=1 [-Dlive.probe.platforms=acfun,kugoulive]
@@ -13,8 +13,8 @@ import org.springframework.boot.restclient.RestTemplateBuilder;
  */
 @EnabledIfSystemProperty(named = "live.probe", matches = "1")
 class NewLivePlatformProbeTest {
-    // 花椒已随 pure_live 3.1.6 下线(feed 实测 0 房间),不再探测
-    private static final String[] DEFAULT_PLATFORMS = {"acfun", "inke", "sixroom", "kugoulive", "look", "yy"};
+    // 花椒已随 pure_live 3.1.6 下线(feed 实测 0 房间);LOOK 已停止开播(2026-11-01),均不再探测
+    private static final String[] DEFAULT_PLATFORMS = {"acfun", "inke", "sixroom", "kugoulive", "yy"};
     private static final String[] PLATFORMS = System.getProperty("live.probe.platforms", String.join(",", DEFAULT_PLATFORMS)).split(",");
 
     private final RestTemplateBuilder builder = new RestTemplateBuilder();
@@ -32,7 +32,6 @@ class NewLivePlatformProbeTest {
                 case "inke" -> new InkeService(builder, objectMapper, null);
                 case "sixroom" -> new SixRoomService(builder, objectMapper);
                 case "kugoulive" -> new KugouLiveService(builder, objectMapper, null);
-                case "look" -> new LookLiveService(builder, objectMapper, null);
                 case "yy" -> new YyService(builder, objectMapper, null);
                 // 老平台冒烟入口:快手主播原生搜索(2753a910 对齐)与斗鱼匿名播放链路
                 // (mock 仓库 = 无 Cookie 匿名态,findById 默认 Optional.empty;斗鱼要挂 Jackson2 转换器,

@@ -41,4 +41,14 @@ class HuyaParseServiceTest {
 
         assertEquals("https://example.com/live/stream.flv?wsSecret=abc&wsTime=def&codec=264", url);
     }
+
+    @Test
+    void qualityLabelFallsBackToBitrateForBlankNames() {
+        // 虎牙偶发下发空 sDisplayName 档位:按码率兜底(pure_live 5e699a378),非空名原样保留
+        assertEquals("蓝光8M", HuyaService.qualityLabel("蓝光8M", 8000));
+        assertEquals("8 Mbps", HuyaService.qualityLabel("", 8000));
+        assertEquals("8 Mbps", HuyaService.qualityLabel(null, 8000));
+        assertEquals("500 Kbps", HuyaService.qualityLabel(null, 500));
+        assertEquals("原画", HuyaService.qualityLabel(" ", 0));
+    }
 }

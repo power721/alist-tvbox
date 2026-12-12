@@ -63,7 +63,7 @@ class LiveProxyServiceTest {
     void dualProxyModeFollowsConfiguredSetting() {
         cn.har01d.alist_tvbox.config.AppProperties properties = new cn.har01d.alist_tvbox.config.AppProperties();
         cn.har01d.alist_tvbox.service.SubscriptionService subscriptionService = org.mockito.Mockito.mock(cn.har01d.alist_tvbox.service.SubscriptionService.class);
-        LiveProxyService proxy = new LiveProxyService(subscriptionService, properties, null, null, null, null, null);
+        LiveProxyService proxy = new LiveProxyService(subscriptionService, properties, null, null, null, null);
         assertTrue(proxy.isDualProxyMode(), "默认应为直连优先模式(dual)");
         properties.setLiveProxyMode("proxy");
         assertFalse(proxy.isDualProxyMode(), "显式全代理配置应生效");
@@ -139,7 +139,7 @@ class LiveProxyServiceTest {
                 org.mockito.Mockito.mock(cn.har01d.alist_tvbox.service.SubscriptionService.class);
         org.mockito.Mockito.when(subscriptionService.getCurrentToken()).thenReturn("tok");
         LiveProxyService proxy = new LiveProxyService(subscriptionService,
-                new cn.har01d.alist_tvbox.config.AppProperties(), null, null, null, null, null);
+                new cn.har01d.alist_tvbox.config.AppProperties(), null, null, null, null);
         org.springframework.mock.web.MockHttpServletRequest request =
                 new org.springframework.mock.web.MockHttpServletRequest("GET", "/live");
         request.setServerName("192.168.1.2");
@@ -168,7 +168,7 @@ class LiveProxyServiceTest {
         org.mockito.Mockito.when(provider.getObject()).thenReturn(douyu);
         org.mockito.Mockito.when(douyu.getPlayUrlForRelay("9999", 0, "hw-h5")).thenReturn("");
         LiveProxyService proxy = new LiveProxyService(subscriptionService,
-                new cn.har01d.alist_tvbox.config.AppProperties(), null, null, null, null, provider);
+                new cn.har01d.alist_tvbox.config.AppProperties(), null, null, null, provider);
         org.springframework.mock.web.MockHttpServletRequest request =
                 new org.springframework.mock.web.MockHttpServletRequest("GET", "/live-proxy/tok");
         request.setParameter("dy", "9999");
@@ -187,7 +187,7 @@ class LiveProxyServiceTest {
         org.springframework.beans.factory.ObjectProvider<DouyuService> provider =
                 org.mockito.Mockito.mock(org.springframework.beans.factory.ObjectProvider.class);
         LiveProxyService proxy = new LiveProxyService(subscriptionService,
-                new cn.har01d.alist_tvbox.config.AppProperties(), null, null, null, null, provider);
+                new cn.har01d.alist_tvbox.config.AppProperties(), null, null, null, provider);
         org.springframework.mock.web.MockHttpServletRequest request =
                 new org.springframework.mock.web.MockHttpServletRequest("GET", "/live-proxy/tok");
         request.setParameter("dy", "9999");
@@ -224,7 +224,7 @@ class LiveProxyServiceTest {
             cn.har01d.alist_tvbox.service.SubscriptionService subscriptionService =
                     org.mockito.Mockito.mock(cn.har01d.alist_tvbox.service.SubscriptionService.class);
             LiveProxyService proxy = new LiveProxyService(subscriptionService,
-                    new cn.har01d.alist_tvbox.config.AppProperties(), null, null, null, null, null);
+                    new cn.har01d.alist_tvbox.config.AppProperties(), null, null, null, null);
             org.springframework.mock.web.MockHttpServletResponse response = new org.springframework.mock.web.MockHttpServletResponse();
             java.util.List<String> renewed = java.util.List.of(base + "/b.flv");
 

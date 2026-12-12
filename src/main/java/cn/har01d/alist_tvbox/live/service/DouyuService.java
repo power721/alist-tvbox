@@ -738,10 +738,11 @@ public class DouyuService implements LivePlatform {
         return encryptionKey;
     }
 
-    /** 描述符完整性校验(pure_live 同款):expire_at 留 30 秒边际,enc_time 1..16,关键字段非空。 */
+    /** 描述符完整性校验(pure_live 同款):expire_at 留 30 秒边际,enc_time 1..4096(签名算法支持任意正轮数,
+     *  上限仅防御性 CPU 界,legacy 16 轮上限会拒掉平台已下发的描述符),关键字段非空。 */
     static boolean isEncryptionKeyUsable(JsonNode key, long nowSeconds) {
         return key.path("expire_at").asLong(0) > nowSeconds + 30
-                && key.path("enc_time").asInt(0) > 0 && key.path("enc_time").asInt(0) <= 16
+                && key.path("enc_time").asInt(0) > 0 && key.path("enc_time").asInt(0) <= 4096
                 && !key.path("key").asText("").isEmpty()
                 && !key.path("rand_str").asText("").isEmpty()
                 && !key.path("enc_data").asText("").isEmpty();

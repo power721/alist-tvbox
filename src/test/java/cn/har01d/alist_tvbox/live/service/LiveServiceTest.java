@@ -31,8 +31,6 @@ class LiveServiceTest {
     @Mock
     private BilibiliService bilibiliService;
     @Mock
-    private CcService ccService;
-    @Mock
     private KuaishouService kuaishouService;
     @Mock
     private DouyinService douyinService;
@@ -49,8 +47,6 @@ class LiveServiceTest {
     @Mock
     private KugouLiveService kugouLiveService;
     @Mock
-    private LookLiveService lookLiveService;
-    @Mock
     private YyService yyService;
     @Mock
     private LiveFollowService liveFollowService;
@@ -62,9 +58,9 @@ class LiveServiceTest {
 
     @BeforeEach
     void setUp() {
-        liveService = new LiveService(huyaService, douyuService, bilibiliService, ccService, kuaishouService,
+        liveService = new LiveService(huyaService, douyuService, bilibiliService, kuaishouService,
                 douyinService, twitchService, soopService, acfunService, inkeService,
-                sixRoomService, kugouLiveService, lookLiveService, yyService, liveFollowService, subscriptionService, appProperties);
+                sixRoomService, kugouLiveService, yyService, liveFollowService, subscriptionService, appProperties);
     }
 
     @Test
@@ -103,8 +99,8 @@ class LiveServiceTest {
         assertEquals("huya", filter.get(0).getValue().get(1).getV());
         assertEquals("斗鱼", filter.get(0).getValue().get(2).getN());
         assertEquals("douyu", filter.get(0).getValue().get(2).getV());
-        // 全部支持的平台都在筛选项里(8 老平台 + 6 个 pure_live 同源新平台;花椒已随 pure_live 3.1.6 下线)
-        assertEquals(1 + 14, filter.get(0).getValue().size());
+        // 全部支持的平台都在筛选项里(12 个注册平台;CC、LOOK 已随 pure_live 下线,花椒随 3.1.6 下线)
+        assertEquals(1 + 12, filter.get(0).getValue().size());
     }
 
     @Test
@@ -157,7 +153,6 @@ class LiveServiceTest {
         when(huyaService.getType()).thenReturn("huya");
         when(douyuService.getType()).thenReturn("douyu");
         when(bilibiliService.getType()).thenReturn("bilibili");
-        when(ccService.getType()).thenReturn("cc");
         when(kuaishouService.getType()).thenReturn("kuaishou");
         when(douyinService.getType()).thenReturn("douyin");
         when(twitchService.getType()).thenReturn("twitch");
@@ -166,7 +161,6 @@ class LiveServiceTest {
         when(inkeService.getType()).thenReturn("inke");
         when(sixRoomService.getType()).thenReturn("sixroom");
         when(kugouLiveService.getType()).thenReturn("kugoulive");
-        when(lookLiveService.getType()).thenReturn("look");
         when(yyService.getType()).thenReturn("yy");
     }
 

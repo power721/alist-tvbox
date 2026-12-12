@@ -84,7 +84,7 @@ const danmaku = ref<DanmakuConfig>({enabled: true, rows: 0, speed: 1, fontSize: 
 const platformNames: Record<string, string> = {
   bili: "B站",
   bilibili: "B站",
-  cc: "网易",
+  cc: "网易CC(已下线)",
   douyin: "抖音",
   douyu: "斗鱼",
   huya: "虎牙",
@@ -97,7 +97,7 @@ const platformNames: Record<string, string> = {
   huajiao: "花椒(已下线)",
   sixroom: "六间房",
   kugoulive: "酷狗直播",
-  look: "LOOK直播",
+  look: "LOOK直播(已下线)",
   yy: "YY直播"
 };
 
