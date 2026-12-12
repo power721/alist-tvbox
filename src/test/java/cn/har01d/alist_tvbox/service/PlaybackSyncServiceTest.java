@@ -1186,6 +1186,171 @@ class PlaybackSyncServiceTest {
         verify(historyRepository, never()).save(any());
     }
 
+    // ── 孪生折叠:安卓 syncer 回灌防御 ──────────────────────────────────────
+
+    /**
+     * 回灌链路:atv-player 上报 (spider_plugin, externalId, vodId) → 老版安卓 syncer
+     * PULL 导入宿主库 → PUSH 时 externalId(UUID 形态)识别不出插件身份,以 site 回灌。
+     * 服务端必须把 site 回灌并入既有 spider_plugin 行,不再生成重复条目。
+     */
+    @Test
+    void siteEchoFoldsIntoExistingPluginTwin() {
+        History pluginRow = history("556c8dd7-8f0b-4efd-84b3-04af8721ae97", "39023152", 500);
+        pluginRow.setSourceKind("spider_plugin");
+        when(historyRepository.findAllByUidAndSourceKindAndSourceKeyAndVodId(UID, "site",
+                "556c8dd7-8f0b-4efd-84b3-04af8721ae97", "39023152")).thenReturn(List.of());
+        when(historyRepository.findAllByUidAndSourceKindAndSourceKeyAndVodId(UID, "spider_plugin",
+                "556c8dd7-8f0b-4efd-84b3-04af8721ae97", "39023152")).thenReturn(List.of(pluginRow));
+
+        // 回灌回声时间戳与来源端一致:折叠身份后按 LWW 落在"skip not newer",不产生新行
+        service.apply(id(UID), Map.of(
+                "sourceKind", "site",
+                "sourceKey", "556c8dd7-8f0b-4efd-84b3-04af8721ae97",
+                "vodId", "39023152",
+                "updatedAt", 500), null, null);
+
+        verify(historyRepository, never()).save(any());
+        verify(historyRepository, never()).deleteAll(any());
+    }
+
+    /** 回灌比插件行新(老版宿主续播刷新过时间):折叠后更新插件行,身份仍保持 spider_plugin。 */
+    @Test
+    void newerSiteEchoUpdatesPluginTwinInPlace() {
+        History pluginRow = history("556c8dd7-8f0b-4efd-84b3-04af8721ae97", "39023152", 500);
+        pluginRow.setSourceKind("spider_plugin");
+        when(historyRepository.findAllByUidAndSourceKindAndSourceKeyAndVodId(UID, "site",
+                "556c8dd7-8f0b-4efd-84b3-04af8721ae97", "39023152")).thenReturn(List.of());
+        when(historyRepository.findAllByUidAndSourceKindAndSourceKeyAndVodId(UID, "spider_plugin",
+                "556c8dd7-8f0b-4efd-84b3-04af8721ae97", "39023152")).thenReturn(List.of(pluginRow));
+
+        service.apply(id(UID), Map.of(
+                "sourceKind", "site",
+                "sourceKey", "556c8dd7-8f0b-4efd-84b3-04af8721ae97",
+                "vodId", "39023152",
+                "positionMs", 9000,
+                "updatedAt", 2000), null, null);
+
+        History saved = savedHistory();
+        assertThat(saved).isSameAs(pluginRow);
+        assertThat(saved.getSourceKind()).isEqualTo("spider_plugin");
+        assertThat(saved.getPosition()).isEqualTo(9000);
+    }
+
+    /** atv-player 的插件记录晚于 site 孪生到达(孪生先行回灌):插件行入库并清掉孪生。 */
+    @Test
+    void pluginPushRemovesOlderSiteTwin() {
+        History siteTwin = history("556c8dd7-8f0b-4efd-84b3-04af8721ae97", "39023152", 500);
+        siteTwin.setSourceKind("site");
+        when(historyRepository.findAllByUidAndSourceKindAndSourceKeyAndVodId(UID, "spider_plugin",
+                "556c8dd7-8f0b-4efd-84b3-04af8721ae97", "39023152")).thenReturn(List.of());
+        when(historyRepository.findAllByUidAndSourceKindAndSourceKeyAndVodId(UID, "site",
+                "556c8dd7-8f0b-4efd-84b3-04af8721ae97", "39023152")).thenReturn(List.of(siteTwin));
+
+        service.apply(id(UID), Map.of(
+                "sourceKind", "spider_plugin",
+                "sourceKey", "556c8dd7-8f0b-4efd-84b3-04af8721ae97",
+                "vodId", "39023152",
+                "updatedAt", 500), null, null);
+
+        assertThat(deletedRows()).containsExactly(siteTwin);
+        assertThat(savedHistory().getSourceKind()).isEqualTo("spider_plugin");
+    }
+
+    /** 普通站点记录不受孪生折叠影响:无插件孪生时照旧按 site 身份 upsert。 */
+    @Test
+    void plainSiteUpsertSkipsFoldingWhenNoPluginTwin() {
+        when(historyRepository.findAllByUidAndSourceKindAndSourceKeyAndVodId(UID, "site", "csp_BiliBili", "bv1"))
+                .thenReturn(List.of());
+        when(historyRepository.findAllByUidAndSourceKindAndSourceKeyAndVodId(UID, "spider_plugin", "csp_BiliBili", "bv1"))
+                .thenReturn(List.of());
+
+        service.apply(id(UID), Map.of(
+                "sourceKind", "site",
+                "sourceKey", "csp_BiliBili",
+                "vodId", "bv1",
+                "updatedAt", 500), null, null);
+
+        assertThat(savedHistory().getSourceKind()).isEqualTo("site");
+    }
+
+    // ── 孪生折叠:存量清理 ────────────────────────────────────────────────
+
+    /** 启动/每日清理:同身份的 site+spider_plugin 双行收敛到 spider_plugin,删除回灌行。 */
+    @Test
+    void foldDuplicateHistoriesKeepsPluginRowAndDropsSiteTwin() {
+        History pluginRow = history("556c8dd7-8f0b-4efd-84b3-04af8721ae97", "39023152", 500);
+        pluginRow.setSourceKind("spider_plugin");
+        History siteTwin = history("556c8dd7-8f0b-4efd-84b3-04af8721ae97", "39023152", 500);
+        History plainSite = history("csp_BiliBili", "bv1", 300);
+        when(historyRepository.findBySourceKindIn(List.of("site", "spider_plugin")))
+                .thenReturn(List.of(pluginRow, siteTwin, plainSite));
+
+        service.foldDuplicateHistories();
+
+        assertThat(deletedRows()).containsExactly(siteTwin);
+        verify(historyRepository, never()).save(any());
+        verify(historyRepository, never()).saveAll(any());
+    }
+
+    /** 清理时 site 行较新:转换成 spider_plugin 身份保留进度,bump changeSeq 重新下发。 */
+    @Test
+    void foldDuplicateHistoriesConvertsNewerSiteRow() {
+        History pluginRow = history("556c8dd7-8f0b-4efd-84b3-04af8721ae97", "39023152", 500);
+        pluginRow.setSourceKind("spider_plugin");
+        History newerSite = history("556c8dd7-8f0b-4efd-84b3-04af8721ae97", "39023152", 2000);
+        newerSite.setSourceKind("site");
+        when(historyRepository.findBySourceKindIn(List.of("site", "spider_plugin")))
+                .thenReturn(List.of(pluginRow, newerSite));
+
+        service.foldDuplicateHistories();
+
+        assertThat(deletedRows()).containsExactly(pluginRow);
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<List<History>> captor = ArgumentCaptor.forClass(List.class);
+        verify(historyRepository).saveAll(captor.capture());
+        assertThat(captor.getValue()).containsExactly(newerSite);
+        assertThat(newerSite.getSourceKind()).isEqualTo("spider_plugin");
+        assertThat(newerSite.getKey()).isEqualTo("39023152");
+        assertThat(newerSite.getChangeSeq()).isGreaterThan(2000);
+    }
+
+    /** 清理 @@@ 截断孪生:音乐插件 vodId 含 @@@,宿主回灌成截断短 vodId,同 episodeUrl 时删除短行。 */
+    @Test
+    void foldDuplicateHistoriesRemovesTruncatedVodIdTwin() {
+        History full = history("bbb4ba561a3c421aa95e174c4217363bd5ce",
+                "sg@@1391891631@@29@@chart@@3778678@@@@@@%E5%97%9C%E5%A5%BD", 500);
+        full.setSourceKind("spider_plugin");
+        full.setEpisodeUrl("http://m801.music.126.net/x/y.mp3");
+        History truncated = history("bbb4ba561a3c421aa95e174c4217363bd5ce",
+                "sg@@1391891631@@29@@chart@@3778678", 500);
+        truncated.setSourceKind("spider_plugin");
+        truncated.setEpisodeUrl("http://m801.music.126.net/x/y.mp3");
+        when(historyRepository.findBySourceKindIn(List.of("site", "spider_plugin")))
+                .thenReturn(List.of(full, truncated));
+
+        service.foldDuplicateHistories();
+
+        assertThat(deletedRows()).containsExactly(truncated);
+    }
+
+    /** 前缀关系但内容不同(episodeUrl 不同):不是回灌孪生,不动。 */
+    @Test
+    void foldDuplicateHistoriesKeepsPrefixPairWithDifferentEpisodeUrl() {
+        History full = history("src", "sg@@1@@@@@@long", 500);
+        full.setSourceKind("spider_plugin");
+        full.setEpisodeUrl("http://a.mp3");
+        History shorted = history("src", "sg@@1", 500);
+        shorted.setSourceKind("spider_plugin");
+        shorted.setEpisodeUrl("http://b.mp3");
+        when(historyRepository.findBySourceKindIn(List.of("site", "spider_plugin")))
+                .thenReturn(List.of(full, shorted));
+
+        service.foldDuplicateHistories();
+
+        verify(historyRepository, never()).deleteAll(any());
+        verify(historyRepository, never()).saveAll(any());
+    }
+
     // ── helpers ─────────────────────────────────────────────────────────────
 
     private History history(String sourceKey, String vodId, long updatedAt) {

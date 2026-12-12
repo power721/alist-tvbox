@@ -35,6 +35,9 @@ public interface HistoryRepository extends JpaRepository<History, Integer> {
 
     List<History> findByUidAndSourceKindAndSourceKey(int uid, String sourceKind, String sourceKey);
 
+    /** 孪生折叠(启动/每日清理):全部用户的 site 与 spider_plugin 同步行,内存分组配对。 */
+    List<History> findBySourceKindIn(List<String> sourceKinds);
+
     /** 追更观看进度:同一订阅在各端的播放记录(vodId = msub:{订阅id}),多端由播放记录同步天然合并。 */
     List<History> findByUidAndVodId(int uid, String vodId);
 

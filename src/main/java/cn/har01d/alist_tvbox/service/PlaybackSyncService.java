@@ -22,6 +22,8 @@ import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.boot.context.event.ApplicationReadyEvent;
+import org.springframework.context.event.EventListener;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
@@ -35,6 +37,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -221,6 +224,23 @@ public class PlaybackSyncService {
         }
 
         List<History> matches = findByIdentity(uid, syncScope, sourceKind, in.getSourceKey(), in.getVodId());
+        // ── site/spider_plugin 孪生折叠 ──
+        // 安卓宿主 syncer 对未注册的插件源(externalId 非 32 位纯 hex,如 UUID/自定义串)会把
+        // atv-player 上报的 spider_plugin 记录误判为 site 身份回灌。存在另一身份的孪生行时
+        // 统一收敛到 spider_plugin(真实来源端身份),避免同 (sourceKey, vodId) 出现重复条目。
+        if (KIND_SITE.equals(sourceKind)) {
+            List<History> pluginTwins = findByIdentity(uid, syncScope, KIND_SPIDER_PLUGIN, in.getSourceKey(), in.getVodId());
+            if (!pluginTwins.isEmpty()) {
+                sourceKind = KIND_SPIDER_PLUGIN;
+                matches = pluginTwins;
+            }
+        } else if (KIND_SPIDER_PLUGIN.equals(sourceKind)) {
+            List<History> siteTwins = findByIdentity(uid, syncScope, KIND_SITE, in.getSourceKey(), in.getVodId());
+            History newestTwin = newestHistory(siteTwins);
+            if (newestTwin != null && updatedAt >= timeOf(newestTwin)) {
+                historyRepository.deleteAll(siteTwins);
+            }
+        }
         History exist = newestHistory(matches);
         deleteDuplicateHistories(matches, exist);
         // csp_Media 的选集 id 有两种并存形态:webhtv 原生播放写入 msubep-{sub}-{ep}@{线路}@{序号},
@@ -835,6 +855,114 @@ public class PlaybackSyncService {
         long now = System.currentTimeMillis();
         tombstoneRepository.deleteByExpireAtBefore(now);
         log.info("cleaned playback tombstones expired before {}", now);
+    }
+
+    // ── 孪生行折叠(安卓 syncer 回灌防御) ──────────────────────────────────
+
+    /** 同步记录身份(不含 sourceKind):用于发现 site 与 spider_plugin 的孪生行。 */
+    private record TwinKey(Integer uid, String syncScope, String sourceKey, String vodId) {
+    }
+
+    /** 同来源分组键:@@@ 截断孪生在同一 (uid, 分区, kind, sourceKey) 内做前缀配对。 */
+    private record SourceKey(Integer uid, String syncScope, String sourceKind, String sourceKey) {
+    }
+
+    /**
+     * 折叠安卓宿主 syncer 回灌产生的重复播放记录,启动时与每日 06:05 各跑一次:
+     * <ul>
+     * <li>site/spider_plugin 孪生:老版 syncer 识别不了 UUID/自定义形态的插件 externalId,
+     *     把 atv-player 上报的记录以 site 身份原样回灌,同 (sourceKey, vodId) 双行并存;
+     *     统一折叠到 spider_plugin(真实来源端身份),site 行较新时转换其身份保留进度。</li>
+     * <li>@@@ 截断孪生:宿主 History key 以 @@@ 分段,vodId 内含 @@@ 的记录(音乐插件
+     *     sg@@ 形态)导入即被切碎,回读以截断 vodId 回灌;删除被长行前缀包含、episodeUrl
+     *     相同且不更新的短行。</li>
+     * </ul>
+     * 不写墓碑:折叠删除的是回灌行,客户端本地各有自己的身份副本,不会重复上报;
+     * 被转换身份的行 bump changeSeq 重新下发即可对齐。
+     */
+    @Transactional
+    @Scheduled(cron = "23 5 6 * * *")
+    public void foldDuplicateHistories() {
+        List<History> rows = historyRepository.findBySourceKindIn(List.of(KIND_SITE, KIND_SPIDER_PLUGIN));
+        Set<History> removed = new HashSet<>();
+        List<History> converted = new ArrayList<>();
+        int truncated = 0;
+        Map<TwinKey, List<History>> byIdentity = new HashMap<>();
+        Map<SourceKey, List<History>> bySource = new HashMap<>();
+        for (History row : rows) {
+            byIdentity.computeIfAbsent(new TwinKey(row.getUid(), row.getSyncScope(), row.getSourceKey(), row.getVodId()),
+                    k -> new ArrayList<>()).add(row);
+        }
+        for (List<History> group : byIdentity.values()) {
+            History site = newestOfKind(group, KIND_SITE);
+            History plugin = newestOfKind(group, KIND_SPIDER_PLUGIN);
+            if (site == null || plugin == null) {
+                continue;
+            }
+            if (timeOf(plugin) >= timeOf(site)) {
+                // 常态:孪生是回灌回声,时间戳与来源端一致,保留 spider_plugin 行
+                group.stream().filter(row -> row != plugin).forEach(removed::add);
+            } else {
+                // site 行较新(老版宿主续播刷新过时间):转为规范身份保留最新进度
+                site.setSourceKind(KIND_SPIDER_PLUGIN);
+                site.setKey(buildKey(KIND_SPIDER_PLUGIN, site.getSourceKey(), site.getVodId()));
+                site.setChangeSeq(nextChangeSeq());
+                converted.add(site);
+                group.stream().filter(row -> row != site).forEach(removed::add);
+            }
+        }
+        // @@@ 截断孪生:同来源内短 vodId + "@@@" 是长 vodId 前缀,episodeUrl 相同(回灌
+        // 原样拷贝)且不比长行新 → 是宿主 key 分段切碎的回灌行,删除。
+        for (History row : rows) {
+            if (removed.contains(row)) {
+                continue;
+            }
+            bySource.computeIfAbsent(new SourceKey(row.getUid(), row.getSyncScope(), row.getSourceKind(), row.getSourceKey()),
+                    k -> new ArrayList<>()).add(row);
+        }
+        for (List<History> group : bySource.values()) {
+            for (History shorter : group) {
+                if (removed.contains(shorter)) {
+                    continue;
+                }
+                String prefix = shorter.getVodId() + "@@@";
+                for (History longer : group) {
+                    if (longer == shorter || removed.contains(longer)
+                            || !longer.getVodId().startsWith(prefix)
+                            || !Objects.equals(longer.getEpisodeUrl(), shorter.getEpisodeUrl())
+                            || timeOf(shorter) > timeOf(longer)) {
+                        continue;
+                    }
+                    removed.add(shorter);
+                    truncated++;
+                    log.info("fold truncated playback history: uid={} kind={} source={} vodId={}",
+                            shorter.getUid(), shorter.getSourceKind(), shorter.getSourceKey(), shorter.getVodId());
+                    break;
+                }
+            }
+        }
+        if (!converted.isEmpty()) {
+            historyRepository.saveAll(converted);
+        }
+        if (!removed.isEmpty()) {
+            historyRepository.deleteAll(removed);
+        }
+        if (!converted.isEmpty() || !removed.isEmpty()) {
+            log.info("folded duplicate playback histories: rows={} removed={} truncated={} converted={}",
+                    rows.size(), removed.size(), truncated, converted.size());
+        }
+    }
+
+    @EventListener(ApplicationReadyEvent.class)
+    public void onReady() {
+        foldDuplicateHistories();
+    }
+
+    private History newestOfKind(List<History> rows, String kind) {
+        return rows.stream()
+                .filter(row -> kind.equals(row.getSourceKind()))
+                .max(Comparator.comparingLong(this::timeOf))
+                .orElse(null);
     }
 
     // ── helpers ─────────────────────────────────────────────────────────────
