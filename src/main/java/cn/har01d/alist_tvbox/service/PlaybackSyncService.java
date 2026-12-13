@@ -22,6 +22,7 @@ import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
 import org.springframework.data.domain.Page;
@@ -91,6 +92,10 @@ public class PlaybackSyncService {
     private final TokenService tokenService;
     private final AppProperties appProperties;
     private final ProxyService proxyService;
+    // 启动触发须走代理开启事务:@Transactional 经自调用不生效,悲观锁 nextChangeSeq
+    // 在无事务下抛 TransactionRequiredException。ObjectProvider 延迟解析避免自环
+    // (native 下不用 @Lazy 具体类代理)。
+    private final ObjectProvider<PlaybackSyncService> self;
 
     private final Cache<String, Boolean> idempotency = Caffeine.newBuilder()
             .expireAfterWrite(Duration.ofHours(24))
@@ -982,7 +987,12 @@ public class PlaybackSyncService {
 
     @EventListener(ApplicationReadyEvent.class)
     public void onReady() {
-        foldDuplicateHistories();
+        try {
+            self.getObject().foldDuplicateHistories();
+        } catch (Exception e) {
+            // 启动兜底:折叠是幂等清理且每日 6:05 定时会重跑,失败不应炸启动
+            log.error("fold duplicate playback histories on startup failed, waiting for next scheduled run", e);
+        }
     }
 
     private History newestOfKind(List<History> rows, String kind) {

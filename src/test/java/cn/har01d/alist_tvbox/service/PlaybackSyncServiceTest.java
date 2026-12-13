@@ -68,6 +68,8 @@ class PlaybackSyncServiceTest {
     private TokenService tokenService;
     @Mock
     private ProxyService proxyService;
+    @Mock
+    private org.springframework.beans.factory.ObjectProvider<PlaybackSyncService> self;
 
     private PlaybackSyncService service;
     private AppProperties appProperties;
@@ -82,12 +84,34 @@ class PlaybackSyncServiceTest {
         appProperties.setPlaybackSyncEnabled(true);
         service = new PlaybackSyncService(
                 historyRepository, tokenRepository, tombstoneRepository, changeSequenceRepository,
-                subscriptionRepository, tokenService, appProperties, proxyService);
+                subscriptionRepository, tokenService, appProperties, proxyService, self);
     }
 
-    /** uid 级身份(syncScope=null):沿用旧行为,所有订阅互通。 */
+    /**
+     * uid 级身份(syncScope=null):沿用旧行为,所有订阅互通。
+     */
     private PlaybackSyncService.TokenIdentity id(int uid) {
         return new PlaybackSyncService.TokenIdentity(uid, null);
+    }
+
+    /** 启动触发的折叠须经代理实例:@Transactional 经自调用不生效,悲观锁在无事务下炸启动。 */
+    @Test
+    void startupFoldDelegatesThroughProxyInstance() {
+        when(self.getObject()).thenReturn(service);
+        when(historyRepository.findBySourceKindIn(any())).thenReturn(List.of());
+        service.onReady();
+        verify(self).getObject();
+        verify(historyRepository).findBySourceKindIn(any());
+    }
+
+    /** 折叠是幂等清理且每日定时会重跑:启动失败不应炸启动,等下一轮即可。 */
+    @Test
+    void startupFoldFailureDoesNotBreakStartup() {
+        PlaybackSyncService proxy = org.mockito.Mockito.mock(PlaybackSyncService.class);
+        org.mockito.Mockito.doThrow(new RuntimeException("boom")).when(proxy).foldDuplicateHistories();
+        when(self.getObject()).thenReturn(proxy);
+        service.onReady();
+        verify(proxy).foldDuplicateHistories();
     }
 
     @Test
