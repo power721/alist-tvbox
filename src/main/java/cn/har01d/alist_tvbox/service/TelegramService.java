@@ -1823,7 +1823,11 @@ public class TelegramService {
             }
         }
 
-        incompleteFutures.forEach(f -> f.cancel(true));
+        // 超时源只标记取消丢弃结果,不打断线程:盘搜路会读库(离线配置/盘检 share 表),
+        // JDK 对 InterruptibleChannel(NIO FileChannel) 上的 interrupt 是异步关闭 channel + ClosedByInterruptException
+        // —— H2 文件库走 FileChannel,channel 一关即全库 panic,所有依赖库的线程(通知/bot poller)陪葬。
+        // 各路自带 HTTP 超时(OkHttp 10s / RestTemplate 全局 60s),被放弃的任务有界自然退出。
+        incompleteFutures.forEach(f -> f.cancel(false));
 
         return results;
     }

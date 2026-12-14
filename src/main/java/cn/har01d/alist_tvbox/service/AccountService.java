@@ -1007,7 +1007,9 @@ public class AccountService {
     public Instant updateScheduleTime(Instant time) {
         LocalTime localTime = time.atZone(ZoneId.of(ZONE_ID)).toLocalTime();
         settingRepository.save(new Setting(SCHEDULE_TIME, time.toString()));
-        scheduledFuture.cancel(true);
+        // 不打断正在执行的那一轮(任务全程读写 H2,interrupt 恰逢 NIO 读页会令 H2 全库 panic),
+        // 签到有 validateCheckinTime 幂等防护,跑完自然收敛;新 CronTrigger 接管后续调度
+        scheduledFuture.cancel(false);
         scheduledFuture = scheduler.schedule(this::handleScheduleTask, new CronTrigger(String.format("%d %d %d * * ?", localTime.getSecond(), localTime.getMinute(), localTime.getHour())));
         log.info("update schedule time: {}", localTime);
         return time;

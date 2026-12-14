@@ -139,7 +139,6 @@ public class ShareService {
             "(?i)errno\\s*[=:]\\s*(-62|-19|-65)|触发百度风控|访问频率太快|操作过于频繁|验证次数过多|请稍[后候]|too many (requests|attempts)|rate.?limit|\\b429\\b");
     private final AtomicBoolean reloadAllRunning = new AtomicBoolean();
     private volatile boolean reloadAllCancelled;
-    private volatile Thread reloadAllThread;
     private final StorageReloadProgress reloadProgress = new StorageReloadProgress();
 
     record FailedStorageRef(int id, String driver) {
@@ -1920,21 +1919,18 @@ public class ShareService {
                 finishReloadAll();
             } finally {
                 reloadAllRunning.set(false);
-                reloadAllThread = null;
             }
         }, "storage-reload-all");
-        reloadAllThread = thread;
         thread.start();
         return reloadProgress;
     }
 
     public StorageReloadProgress cancelReloadAllStorages() {
         if (reloadAllRunning.get()) {
+            // 纯协作取消,不 interrupt:重载线程全程在读写 H2,而 JDK 对 NIO FileChannel 上的
+            // interrupt 是异步关闭 channel(ClosedByInterruptException) → H2 全库 panic 关闭。
+            // 循环每条目检查 reloadAllCancelled,当前条目靠 HTTP 超时兜底自然结束后即退出。
             reloadAllCancelled = true;
-            Thread thread = reloadAllThread;
-            if (thread != null) {
-                thread.interrupt();
-            }
             log.info("cancel reload all storages requested");
         }
         return reloadProgress;
@@ -1969,8 +1965,14 @@ public class ShareService {
                 continue;
             }
             if (!first && intervalMs > 0) {
+                // 取消是纯协作不打断(防 interrupt 恰逢 H2 NIO 读页炸全库),节流等待须分片
+                // 轮询取消标志 —— 整段 Thread.sleep(intervalMs) 会把取消响应拖到睡满为止
+                long deadline = System.currentTimeMillis() + intervalMs;
                 try {
-                    Thread.sleep(intervalMs);
+                    long remain;
+                    while (!reloadAllCancelled && (remain = deadline - System.currentTimeMillis()) > 0) {
+                        Thread.sleep(Math.min(1000, remain));
+                    }
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
                     break;
