@@ -351,17 +351,17 @@
           <el-input
             v-model="pluginImportForm.url"
             style="width: 460px"
-            placeholder="https://github.com/xxx/tvbox 或 spiders_v2.json 地址"
-            :disabled="importingPlugins"
+            placeholder="https://github.com/xxx/tvbox 或 spiders_v3.json / spiders_v2.json 清单地址"
+            :disabled="importingPlugins || pluginPreviewLoading"
           />
         </el-form-item>
         <el-form-item>
-          <el-button type="primary" :loading="importingPlugins" :disabled="!pluginImportForm.url.trim()" @click="importPlugins">
-            导入仓库
+          <el-button type="primary" :loading="pluginPreviewLoading" :disabled="!pluginImportForm.url.trim()" @click="previewPlugins">
+            预览并导入
           </el-button>
         </el-form-item>
         <el-form-item>
-          <el-tooltip content="开启后每天自动按该仓库地址重新导入对齐（地址以最近一次导入或保存为准）" placement="top">
+          <el-tooltip content="开启后每天自动按该仓库地址重新导入对齐（地址以最近一次导入或保存为准，全量导入不受预览勾选影响）" placement="top">
             <el-checkbox v-model="pluginImportForm.autoUpdate" :disabled="!pluginImportForm.url.trim()" @change="savePluginAutoUpdate">
               每天自动更新
             </el-checkbox>
@@ -653,6 +653,89 @@
         </el-table-column>
       </el-table>
       </div>
+    </el-dialog>
+
+    <el-dialog v-model="pluginPreviewVisible" title="导入预览" fullscreen>
+      <el-form :inline="true">
+        <el-form-item label="搜索">
+          <el-input v-model="pluginPreviewSearch" style="width: 220px" placeholder="名称 / 清单路径 / 地址" clearable/>
+        </el-form-item>
+        <el-form-item label="分类">
+          <el-select v-model="pluginPreviewTag" style="width: 130px" clearable placeholder="全部分类">
+            <el-option v-for="tag in pluginPreviewTagOptions" :key="tag" :label="tag" :value="tag"/>
+          </el-select>
+        </el-form-item>
+        <el-form-item label="状态">
+          <el-select v-model="pluginPreviewStatus" style="width: 150px" clearable placeholder="全部状态">
+            <el-option v-for="(meta, key) in pluginPreviewStatusMeta" :key="key" :label="meta.label" :value="key"/>
+          </el-select>
+        </el-form-item>
+        <el-form-item>
+          <el-button @click="checkAllFilteredPluginPreview">勾选筛选结果</el-button>
+          <el-button @click="uncheckAllFilteredPluginPreview">取消筛选结果</el-button>
+        </el-form-item>
+      </el-form>
+      <el-table :data="pluginPreviewFiltered" v-loading="pluginPreviewLoading" border max-height="72vh">
+        <el-table-column width="46">
+          <template #default="scope">
+            <el-checkbox
+              :model-value="pluginPreviewSelection.includes(scope.row.url)"
+              :disabled="!scope.row.supported"
+              @change="(value: string | number | boolean) => togglePluginPreviewRow(scope.row, !!value)"
+            />
+          </template>
+        </el-table-column>
+        <el-table-column prop="name" label="名称" sortable width="200">
+          <template #default="scope">
+            <span>{{ scope.row.name }}</span>
+            <el-tag v-if="!scope.row.valid" size="small" type="danger" style="margin-left: 6px">校验未通过</el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column prop="version" label="版本" sortable width="100">
+          <template #default="scope">
+            <span v-if="scope.row.installedVersion != null && scope.row.version !== scope.row.installedVersion">
+              {{ scope.row.installedVersion }} → {{ scope.row.version }}
+            </span>
+            <span v-else>{{ scope.row.version ?? '—' }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="分类" width="220">
+          <template #default="scope">
+            <el-tag v-for="tag in scope.row.tags" :key="tag" size="small" style="margin-right: 4px">{{ tag }}</el-tag>
+            <span v-if="!scope.row.tags.length">—</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="状态" width="120">
+          <template #default="scope">
+            <el-tooltip
+              v-if="scope.row.status === 'unsupported'"
+              content="漫画源仅 atv-player 支持渲染，TVBox 系宿主无法播放"
+              placement="top"
+            >
+              <el-tag :type="pluginPreviewStatusMeta[scope.row.status]?.type ?? 'info'" size="small">
+                {{ pluginPreviewStatusMeta[scope.row.status]?.label ?? scope.row.status }}
+              </el-tag>
+            </el-tooltip>
+            <el-tag v-else :type="pluginPreviewStatusMeta[scope.row.status]?.type ?? 'info'" size="small">
+              {{ pluginPreviewStatusMeta[scope.row.status]?.label ?? scope.row.status }}
+            </el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column prop="file" label="清单路径" show-overflow-tooltip>
+          <template #default="scope">
+            <a :href="scope.row.url" target="_blank">{{ scope.row.file || scope.row.url }}</a>
+          </template>
+        </el-table-column>
+      </el-table>
+      <template #footer>
+      <span class="dialog-footer">
+        <span style="margin-right: 16px">已选 {{ pluginPreviewSelection.length }} / {{ pluginPreviewEntries.length }}，"不支持"的漫画源不会导入</span>
+        <el-button @click="pluginPreviewVisible = false">取消</el-button>
+        <el-button type="primary" :loading="pluginPreviewImporting" :disabled="!pluginPreviewSelection.length" @click="importPlugins">
+          导入所选 ({{ pluginPreviewSelection.length }})
+        </el-button>
+      </span>
+      </template>
     </el-dialog>
 
     <el-dialog v-model="sourceExtendVisible" title="扩展配置" width="780px" destroy-on-close>
@@ -1393,6 +1476,63 @@ const pluginForm = ref<Plugin>({
 const pluginImportForm = ref({
   url: localStorage.getItem(PLUGIN_REPO_URL_KEY) || '',
   autoUpdate: false
+})
+// 导入前预览: 清单解析不落库, 搜索/分类/状态筛选+勾选后再按勾选导入
+interface PluginPreviewEntry {
+  url: string
+  file: string | null
+  name: string
+  externalId: string | null
+  version: number | null
+  tags: string[]
+  valid: boolean
+  supported: boolean
+  installed: boolean
+  installedVersion: number | null
+  status: string
+}
+
+const pluginPreviewVisible = ref(false)
+const pluginPreviewLoading = ref(false)
+const pluginPreviewImporting = ref(false)
+const pluginPreviewEntries = ref<PluginPreviewEntry[]>([])
+const pluginPreviewSelection = ref<string[]>([])
+const pluginPreviewSearch = ref('')
+const pluginPreviewTag = ref('')
+const pluginPreviewStatus = ref('')
+
+const pluginPreviewStatusMeta: Record<string, { label: string, type: 'success' | 'warning' | 'info' | 'danger' }> = {
+  new: {label: '新增', type: 'success'},
+  update: {label: '可更新', type: 'warning'},
+  latest: {label: '已最新', type: 'info'},
+  unsupported: {label: '不支持', type: 'danger'},
+  local: {label: '本地', type: 'info'},
+  invalid: {label: '校验未通过', type: 'danger'},
+}
+
+const pluginPreviewTagOptions = computed(() => {
+  const tags = new Set<string>()
+  pluginPreviewEntries.value.forEach(entry => entry.tags.forEach(tag => tags.add(tag)))
+  return Array.from(tags).sort()
+})
+
+const pluginPreviewFiltered = computed(() => {
+  const keyword = pluginPreviewSearch.value.trim().toLowerCase()
+  return pluginPreviewEntries.value.filter(entry => {
+    if (keyword) {
+      const haystack = (entry.name + ' ' + (entry.file || '') + ' ' + entry.url).toLowerCase()
+      if (!haystack.includes(keyword)) {
+        return false
+      }
+    }
+    if (pluginPreviewTag.value && !entry.tags.includes(pluginPreviewTag.value)) {
+      return false
+    }
+    if (pluginPreviewStatus.value && entry.status !== pluginPreviewStatus.value) {
+      return false
+    }
+    return true
+  })
 })
 const pluginSettingsForm = ref({
   githubProxy: '',
@@ -2932,23 +3072,76 @@ const savePluginAutoUpdate = () => {
   })
 }
 
+const previewPlugins = async () => {
+  const url = pluginImportForm.value.url.trim()
+  if (!url) {
+    return
+  }
+  pluginPreviewLoading.value = true
+  try {
+    const {data} = await axios.post('/api/plugins/preview', {
+      url
+    })
+    pluginPreviewEntries.value = data.entries || []
+    // 默认勾选需要动作的条目(新增/可更新); 已最新/校验未通过/不支持默认不选
+    pluginPreviewSelection.value = pluginPreviewEntries.value
+      .filter(entry => entry.supported && (entry.status === 'new' || entry.status === 'update'))
+      .map(entry => entry.url)
+    pluginPreviewSearch.value = ''
+    pluginPreviewTag.value = ''
+    pluginPreviewStatus.value = ''
+    pluginPreviewVisible.value = true
+  } finally {
+    pluginPreviewLoading.value = false
+  }
+}
+
+const togglePluginPreviewRow = (row: PluginPreviewEntry, checked: boolean) => {
+  const index = pluginPreviewSelection.value.indexOf(row.url)
+  if (checked && index < 0) {
+    pluginPreviewSelection.value.push(row.url)
+  } else if (!checked && index >= 0) {
+    pluginPreviewSelection.value.splice(index, 1)
+  }
+}
+
+const checkAllFilteredPluginPreview = () => {
+  const selected = new Set(pluginPreviewSelection.value)
+  pluginPreviewFiltered.value.forEach(entry => {
+    if (entry.supported) {
+      selected.add(entry.url)
+    }
+  })
+  pluginPreviewSelection.value = Array.from(selected)
+}
+
+const uncheckAllFilteredPluginPreview = () => {
+  const filtered = new Set(pluginPreviewFiltered.value.map(entry => entry.url))
+  pluginPreviewSelection.value = pluginPreviewSelection.value.filter(url => !filtered.has(url))
+}
+
 const importPlugins = async () => {
   const url = pluginImportForm.value.url.trim()
   if (!url) {
     return
   }
   importingPlugins.value = true
+  pluginPreviewImporting.value = true
   try {
     // 导入即对齐：把当前仓库地址与自动更新开关一并落库，供每日定时任务使用
+    // (每日自动对齐是全量导入, 不受本次预览勾选影响)
     savePluginAutoUpdate()
     const {data} = await axios.post('/api/plugins/import', {
-      url
+      url,
+      selected: pluginPreviewSelection.value
     })
     const action = data.failedCount > 0 ? ElMessage.warning : ElMessage.success
     action(`导入完成，新增 ${data.createdCount}，刷新 ${data.refreshedCount}，跳过 ${data.skippedCount}，失败 ${data.failedCount}`)
+    pluginPreviewVisible.value = false
     loadManagedSources()
   } finally {
     importingPlugins.value = false
+    pluginPreviewImporting.value = false
   }
 }
 

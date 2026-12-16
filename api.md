@@ -675,7 +675,8 @@ Python爬虫插件管理
 |------|------|------|
 | GET | `/api/plugins` | 列出所有插件 |
 | POST | `/api/plugins` | 创建插件 |
-| POST | `/api/plugins/import` | 导入插件 |
+| POST | `/api/plugins/preview` | 预览仓库清单（名称/分类/版本/安装状态，不落库） |
+| POST | `/api/plugins/import` | 导入插件（可选 `selected` 数组只导入勾选地址，缺省全量导入） |
 | PUT | `/api/plugins/{id}` | 更新插件 |
 | POST | `/api/plugins/{id}/refresh` | 刷新插件 |
 | POST | `/api/plugins/reorder` | 调整插件顺序 |

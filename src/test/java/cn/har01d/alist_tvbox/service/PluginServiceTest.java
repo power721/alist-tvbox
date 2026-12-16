@@ -68,8 +68,8 @@ class PluginServiceTest {
         Plugin plugin = new Plugin();
         plugin.setUrl("https://github.com/har01d5/tvbox/raw/refs/heads/master/py/4K%E6%8C%87%E5%8D%97.txt");
 
-        when(pluginRepository.findByUrl(plugin.getUrl())).thenReturn(Optional.empty());
-        when(pluginRepository.findByExternalId("c7070ad448464ec681f205fc849cf8a46621")).thenReturn(Optional.empty());
+        when(pluginRepository.findFirstByUrlOrderByIdAsc(plugin.getUrl())).thenReturn(Optional.empty());
+        when(pluginRepository.findFirstByExternalIdOrderByIdAsc("c7070ad448464ec681f205fc849cf8a46621")).thenReturn(Optional.empty());
         when(restTemplate.getForObject(URI.create(plugin.getUrl()), String.class)).thenReturn("//@id:c7070ad448464ec681f205fc849cf8a46621\n//@version:4\nplugin-body");
         when(subscriptionSourceService.nextSortOrder()).thenReturn(1);
         when(pluginRepository.save(any(Plugin.class))).thenAnswer(invocation -> {
@@ -101,8 +101,8 @@ class PluginServiceTest {
         Plugin plugin = new Plugin();
         plugin.setUrl(url);
 
-        when(pluginRepository.findByUrl(url)).thenReturn(Optional.empty());
-        when(pluginRepository.findByExternalId(stableId)).thenReturn(Optional.empty());
+        when(pluginRepository.findFirstByUrlOrderByIdAsc(url)).thenReturn(Optional.empty());
+        when(pluginRepository.findFirstByExternalIdOrderByIdAsc(stableId)).thenReturn(Optional.empty());
         when(restTemplate.getForObject(URI.create(url), String.class)).thenReturn(content);
         when(pluginRepository.save(any(Plugin.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
@@ -119,7 +119,7 @@ class PluginServiceTest {
         Plugin plugin = new Plugin();
         plugin.setUrl("https://example.com/missing.txt");
 
-        when(pluginRepository.findByUrl(plugin.getUrl())).thenReturn(Optional.empty());
+        when(pluginRepository.findFirstByUrlOrderByIdAsc(plugin.getUrl())).thenReturn(Optional.empty());
         when(restTemplate.getForObject(URI.create(plugin.getUrl()), String.class)).thenThrow(new RuntimeException("404"));
 
         assertThatThrownBy(() -> pluginService.create(plugin))
@@ -229,7 +229,7 @@ class PluginServiceTest {
         input.setExtend("token=1");
 
         when(pluginRepository.findById(15)).thenReturn(Optional.of(plugin));
-        when(pluginRepository.findByUrl(input.getUrl())).thenReturn(Optional.empty());
+        when(pluginRepository.findFirstByUrlOrderByIdAsc(input.getUrl())).thenReturn(Optional.empty());
         when(restTemplate.getForObject(URI.create(input.getUrl()), String.class)).thenReturn("new-body");
         when(pluginRepository.save(any(Plugin.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
@@ -357,8 +357,8 @@ class PluginServiceTest {
         existing.setContent("old-a");
 
         when(restTemplate.getForObject(URI.create(sourceUrl), String.class)).thenReturn(payload);
-        when(pluginRepository.findByUrl(firstPlugin)).thenReturn(Optional.of(existing));
-        when(pluginRepository.findByUrl(secondPlugin)).thenReturn(Optional.empty());
+        when(pluginRepository.findFirstByUrlOrderByIdAsc(firstPlugin)).thenReturn(Optional.of(existing));
+        when(pluginRepository.findFirstByUrlOrderByIdAsc(secondPlugin)).thenReturn(Optional.empty());
         when(restTemplate.getForObject(URI.create(firstPlugin), String.class)).thenReturn("new-a");
         when(restTemplate.getForObject(URI.create(secondPlugin), String.class)).thenReturn("body-b");
         when(pluginRepository.findById(7)).thenReturn(Optional.of(existing));
@@ -378,13 +378,214 @@ class PluginServiceTest {
     }
 
     @Test
+    void importFromSpidersJsonShouldSkipComicTaggedEntries() {
+        String sourceUrl = "https://github.com/har01d5/tvbox/raw/refs/heads/master/spiders_v2.json";
+        String baseUrl = "https://github.com/har01d5/tvbox/raw/refs/heads/master/";
+        String comicPlugin = baseUrl + "comic.txt";
+        String comicStringTagPlugin = baseUrl + "comic-str.txt";
+        String videoPlugin = baseUrl + "video.txt";
+        String legacyPlugin = baseUrl + "legacy.txt";
+        String payload = """
+                [
+                  {"id": "id-comic", "version": 1, "file": "comic.txt", "valid": true, "tags": ["漫画"]},
+                  {"id": "id-comic-str", "version": 1, "file": "comic-str.txt", "valid": true, "tags": "漫画,影视"},
+                  {"id": "id-video", "version": 1, "file": "video.txt", "valid": true, "tags": ["影视"]},
+                  {"id": "id-legacy", "version": 1, "file": "legacy.txt", "valid": true}
+                ]
+                """;
+
+        when(restTemplate.getForObject(URI.create(sourceUrl), String.class)).thenReturn(payload);
+        when(pluginRepository.findFirstByExternalIdOrderByIdAsc("id-video")).thenReturn(Optional.empty());
+        when(pluginRepository.findFirstByExternalIdOrderByIdAsc("id-legacy")).thenReturn(Optional.empty());
+        when(pluginRepository.findFirstByUrlOrderByIdAsc(videoPlugin)).thenReturn(Optional.empty());
+        when(pluginRepository.findFirstByUrlOrderByIdAsc(legacyPlugin)).thenReturn(Optional.empty());
+        when(restTemplate.getForObject(URI.create(videoPlugin), String.class)).thenReturn("body-video");
+        when(restTemplate.getForObject(URI.create(legacyPlugin), String.class)).thenReturn("body-legacy");
+        when(pluginRepository.save(any(Plugin.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+        PluginService.ImportResult result = pluginService.importFromSource(sourceUrl);
+
+        assertThat(result.createdCount()).isEqualTo(2);
+        assertThat(result.skippedCount()).isEqualTo(2);
+        assertThat(result.failedCount()).isEqualTo(0);
+        assertThat(result.created()).containsExactly("video", "legacy");
+        assertThat(result.skipped()).containsExactly(comicPlugin, comicStringTagPlugin);
+        // 漫画条目不发起任何下载
+        verify(restTemplate, never()).getForObject(URI.create(comicPlugin), String.class);
+        verify(restTemplate, never()).getForObject(URI.create(comicStringTagPlugin), String.class);
+    }
+
+    @Test
+    void importFromRepositoryUrlShouldPreferV3ManifestWhenAvailable() {
+        String repositoryUrl = "https://github.com/har01d5/tvbox";
+        String v3Url = "https://github.com/har01d5/tvbox/raw/refs/heads/master/spiders_v3.json";
+        String v2Url = "https://github.com/har01d5/tvbox/raw/refs/heads/master/spiders_v2.json";
+        String pluginUrl = "https://github.com/har01d5/tvbox/raw/refs/heads/master/py/demo.txt";
+
+        when(restTemplate.getForObject(URI.create(v3Url), String.class)).thenReturn(
+                "{\"version\":3,\"generated_at\":\"2026-12-16T12:00:00+08:00\",\"entries\":["
+                        + "{\"id\":\"id-demo\",\"version\":1,\"file\":\"py/demo.txt\",\"valid\":true,\"tags\":[\"影视\"],\"name\":\"示例\"}]}");
+        when(pluginRepository.findFirstByUrlOrderByIdAsc(pluginUrl)).thenReturn(Optional.empty());
+        when(restTemplate.getForObject(URI.create(pluginUrl), String.class)).thenReturn("body");
+        when(pluginRepository.save(any(Plugin.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+        PluginService.ImportResult result = pluginService.importFromSource(repositoryUrl);
+
+        assertThat(result.sourceUrl()).isEqualTo(v3Url);
+        assertThat(result.created()).containsExactly("demo");
+        // v3 命中后不再回退 v2
+        verify(restTemplate, never()).getForObject(URI.create(v2Url), String.class);
+    }
+
+    @Test
+    void importFromRepositoryUrlShouldFallBackToV2WhenV3Missing() {
+        String repositoryUrl = "https://github.com/har01d5/tvbox";
+        String v3Url = "https://github.com/har01d5/tvbox/raw/refs/heads/master/spiders_v3.json";
+        String v2Url = "https://github.com/har01d5/tvbox/raw/refs/heads/master/spiders_v2.json";
+        String pluginUrl = "https://example.com/demo.txt";
+
+        when(restTemplate.getForObject(URI.create(v3Url), String.class)).thenThrow(new RuntimeException("404"));
+        when(restTemplate.getForObject(URI.create(v2Url), String.class)).thenReturn("[\"" + pluginUrl + "\"]");
+        when(pluginRepository.findFirstByUrlOrderByIdAsc(pluginUrl)).thenReturn(Optional.empty());
+        when(restTemplate.getForObject(URI.create(pluginUrl), String.class)).thenReturn("body");
+        when(pluginRepository.save(any(Plugin.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+        PluginService.ImportResult result = pluginService.importFromSource(repositoryUrl);
+
+        assertThat(result.sourceUrl()).isEqualTo(v2Url);
+        assertThat(result.created()).containsExactly("demo");
+    }
+
+    @Test
+    void previewFromSourceShouldReturnEntriesWithStatusNameAndTags() {
+        String sourceUrl = "https://example.com/repo/spiders_v3.json";
+        String newPlugin = "https://example.com/repo/py/new.txt";
+        String updatePlugin = "https://example.com/repo/py/update.txt";
+        String latestPlugin = "https://example.com/repo/py/latest.txt";
+        String comicPlugin = "https://example.com/repo/py/comic.txt";
+        String invalidPlugin = "https://example.com/repo/py/invalid.txt";
+        String localPlugin = "https://example.com/repo/py/local.txt";
+        String legacyPlugin = "https://example.com/repo/py/%E5%BD%B1%E8%A7%86.txt";
+        // v3 结构性信封: {version, generated_at, entries}
+        String payload = """
+                {
+                  "version": 3,
+                  "generated_at": "2026-12-16T12:00:00+08:00",
+                  "entries": [
+                    {"id": "id-new", "version": 1, "file": "py/new.txt", "valid": true, "tags": ["影视"], "name": "新影视"},
+                    {"id": "id-update", "version": 2, "file": "py/update.txt", "valid": true, "tags": ["网盘"]},
+                    {"id": "id-latest", "version": 2, "file": "py/latest.txt", "valid": true, "tags": ["音乐"]},
+                    {"id": "id-comic", "version": 1, "file": "py/comic.txt", "valid": true, "tags": ["漫画"], "name": "漫画源"},
+                    {"id": "id-invalid", "version": 1, "file": "py/invalid.txt", "valid": false, "tags": ["影视"]},
+                    {"id": "id-local", "version": 3, "file": "py/local.txt", "valid": true, "tags": ["影视"]},
+                    "py/影视.txt"
+                  ]
+                }
+                """;
+
+        Plugin installedUpdate = new Plugin();
+        installedUpdate.setId(11);
+        installedUpdate.setUrl(updatePlugin);
+        installedUpdate.setVersion(1);
+        Plugin installedLatest = new Plugin();
+        installedLatest.setId(12);
+        installedLatest.setUrl(latestPlugin);
+        installedLatest.setVersion(2);
+        Plugin installedLocal = new Plugin();
+        installedLocal.setId(13);
+        installedLocal.setUrl(localPlugin);
+        installedLocal.setVersion(3);
+        Plugin userManaged = new Plugin();
+        userManaged.setId(14);
+        userManaged.setUrl("/static/plugins/local.py");
+        userManaged.setVersion(1);
+
+        when(restTemplate.getForObject(URI.create(sourceUrl), String.class)).thenReturn(payload);
+        when(pluginRepository.findFirstByExternalIdOrderByIdAsc("id-new")).thenReturn(Optional.empty());
+        when(pluginRepository.findFirstByExternalIdOrderByIdAsc("id-update")).thenReturn(Optional.of(installedUpdate));
+        when(pluginRepository.findFirstByExternalIdOrderByIdAsc("id-latest")).thenReturn(Optional.of(installedLatest));
+        when(pluginRepository.findFirstByExternalIdOrderByIdAsc("id-comic")).thenReturn(Optional.empty());
+        when(pluginRepository.findFirstByExternalIdOrderByIdAsc("id-invalid")).thenReturn(Optional.empty());
+        when(pluginRepository.findFirstByExternalIdOrderByIdAsc("id-local")).thenReturn(Optional.of(userManaged));
+        when(pluginRepository.findFirstByUrlOrderByIdAsc(newPlugin)).thenReturn(Optional.empty());
+        when(pluginRepository.findFirstByUrlOrderByIdAsc(comicPlugin)).thenReturn(Optional.empty());
+        when(pluginRepository.findFirstByUrlOrderByIdAsc(invalidPlugin)).thenReturn(Optional.empty());
+        when(pluginRepository.findFirstByUrlOrderByIdAsc(legacyPlugin)).thenReturn(Optional.empty());
+
+        PluginService.PluginPreviewResult result = pluginService.previewFromSource(sourceUrl);
+
+        assertThat(result.sourceUrl()).isEqualTo(sourceUrl);
+        assertThat(result.entries()).hasSize(7);
+        List<String> statuses = result.entries().stream().map(PluginService.PluginPreviewEntry::status).toList();
+        assertThat(statuses).containsExactly("new", "update", "latest", "unsupported", "invalid", "local", "new");
+        List<Boolean> supportedFlags = result.entries().stream().map(PluginService.PluginPreviewEntry::supported).toList();
+        assertThat(supportedFlags).containsExactly(true, true, true, false, true, true, true);
+
+        PluginService.PluginPreviewEntry first = result.entries().get(0);
+        assertThat(first.url()).isEqualTo(newPlugin);
+        assertThat(first.name()).isEqualTo("新影视");
+        assertThat(first.tags()).containsExactly("影视");
+        assertThat(first.valid()).isTrue();
+        assertThat(first.installed()).isFalse();
+        assertThat(first.installedVersion()).isNull();
+
+        PluginService.PluginPreviewEntry update = result.entries().get(1);
+        assertThat(update.installed()).isTrue();
+        assertThat(update.installedVersion()).isEqualTo(1);
+        assertThat(update.version()).isEqualTo(2);
+
+        // v2 条目无 name → 文件名去扩展; v1 纯字符串条目 → URL 解码后的文件名
+        assertThat(result.entries().get(1).name()).isEqualTo("update");
+        assertThat(result.entries().get(6).name()).isEqualTo("影视");
+        assertThat(result.entries().get(6).externalId()).isNull();
+    }
+
+    @Test
+    void importFromSourceShouldImportOnlySelectedUrls() {
+        String sourceUrl = "https://example.com/repo/spiders_v3.json";
+        String firstPlugin = "https://example.com/repo/py/a.txt";
+        String secondPlugin = "https://example.com/repo/py/b.txt";
+        String thirdPlugin = "https://example.com/repo/py/c.txt";
+        // v3 信封形状
+        String payload = """
+                {
+                  "version": 3,
+                  "generated_at": "2026-12-16T12:00:00+08:00",
+                  "entries": [
+                    {"id": "id-a", "version": 1, "file": "py/a.txt", "valid": true, "tags": ["影视"]},
+                    {"id": "id-b", "version": 1, "file": "py/b.txt", "valid": true, "tags": ["影视"]},
+                    {"id": "id-c", "version": 1, "file": "py/c.txt", "valid": true, "tags": ["影视"]}
+                  ]
+                }
+                """;
+
+        when(restTemplate.getForObject(URI.create(sourceUrl), String.class)).thenReturn(payload);
+        for (String pluginUrl : List.of(firstPlugin, secondPlugin)) {
+            when(pluginRepository.findFirstByUrlOrderByIdAsc(pluginUrl)).thenReturn(Optional.empty());
+        }
+        // 未勾选的 c 条目在查询前即被跳过, 勿 stub findByUrl(否则 UnnecessaryStubbing)
+        when(restTemplate.getForObject(URI.create(firstPlugin), String.class)).thenReturn("body-a");
+        when(restTemplate.getForObject(URI.create(secondPlugin), String.class)).thenReturn("body-b");
+        when(pluginRepository.save(any(Plugin.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+        PluginService.ImportResult result = pluginService.importFromSource(sourceUrl, List.of(firstPlugin, secondPlugin));
+
+        assertThat(result.createdCount()).isEqualTo(2);
+        assertThat(result.skippedCount()).isEqualTo(1);
+        assertThat(result.created()).containsExactly("a", "b");
+        assertThat(result.skipped()).containsExactly(thirdPlugin);
+        // 未勾选条目不下载
+        verify(restTemplate, never()).getForObject(URI.create(thirdPlugin), String.class);
+    }
+
+    @Test
     void importFromRepositoryUrlShouldResolveRootSpidersJson() {
         String repositoryUrl = "https://github.com/har01d5/tvbox";
         String resolvedUrl = "https://github.com/har01d5/tvbox/raw/refs/heads/master/spiders_v2.json";
         String pluginUrl = "https://example.com/demo.txt";
 
         when(restTemplate.getForObject(URI.create(resolvedUrl), String.class)).thenReturn("[\"" + pluginUrl + "\"]");
-        when(pluginRepository.findByUrl(pluginUrl)).thenReturn(Optional.empty());
+        when(pluginRepository.findFirstByUrlOrderByIdAsc(pluginUrl)).thenReturn(Optional.empty());
         when(restTemplate.getForObject(URI.create(pluginUrl), String.class)).thenReturn("body");
         when(pluginRepository.save(any(Plugin.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
@@ -401,7 +602,7 @@ class PluginServiceTest {
         String pluginUrl = "https://example.com/demo.txt";
 
         when(restTemplate.getForObject(URI.create(encodedSourceUrl), String.class)).thenReturn("[\"" + pluginUrl + "\"]");
-        when(pluginRepository.findByUrl(pluginUrl)).thenReturn(Optional.empty());
+        when(pluginRepository.findFirstByUrlOrderByIdAsc(pluginUrl)).thenReturn(Optional.empty());
         when(restTemplate.getForObject(URI.create(pluginUrl), String.class)).thenReturn("body");
         when(pluginRepository.save(any(Plugin.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
@@ -418,7 +619,7 @@ class PluginServiceTest {
         plugin.setUrl(url);
 
         when(settingRepository.findById("github_proxy")).thenReturn(Optional.of(new Setting("github_proxy", "https://gh-proxy.org/")));
-        when(pluginRepository.findByUrl(url)).thenReturn(Optional.empty());
+        when(pluginRepository.findFirstByUrlOrderByIdAsc(url)).thenReturn(Optional.empty());
         when(restTemplate.getForObject(URI.create(proxiedUrl), String.class)).thenReturn("body");
         when(pluginRepository.save(any(Plugin.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
@@ -435,7 +636,7 @@ class PluginServiceTest {
         String pluginUrl = "https://github.com/har01d5/tvbox/raw/refs/heads/master/py/demo.txt";
 
         when(restTemplate.getForObject(URI.create(sourceUrl), String.class)).thenReturn("[\"py/demo.txt\"]");
-        when(pluginRepository.findByUrl(pluginUrl)).thenReturn(Optional.empty());
+        when(pluginRepository.findFirstByUrlOrderByIdAsc(pluginUrl)).thenReturn(Optional.empty());
         when(restTemplate.getForObject(URI.create(pluginUrl), String.class)).thenReturn("body");
         when(pluginRepository.save(any(Plugin.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
@@ -457,8 +658,8 @@ class PluginServiceTest {
                 """;
 
         when(restTemplate.getForObject(URI.create(sourceUrl), String.class)).thenReturn(payload);
-        when(pluginRepository.findByUrl(relativePluginUrl)).thenReturn(Optional.empty());
-        when(pluginRepository.findByUrl(absolutePluginUrl)).thenReturn(Optional.empty());
+        when(pluginRepository.findFirstByUrlOrderByIdAsc(relativePluginUrl)).thenReturn(Optional.empty());
+        when(pluginRepository.findFirstByUrlOrderByIdAsc(absolutePluginUrl)).thenReturn(Optional.empty());
         when(restTemplate.getForObject(URI.create(relativePluginUrl), String.class)).thenReturn("//@version:1\nrelative-body");
         when(restTemplate.getForObject(URI.create(absolutePluginUrl), String.class)).thenReturn("//@version:2\nabsolute-body");
         when(pluginRepository.save(any(Plugin.class))).thenAnswer(invocation -> invocation.getArgument(0));
@@ -488,7 +689,7 @@ class PluginServiceTest {
         existing.setContent("old-body");
 
         when(restTemplate.getForObject(URI.create(sourceUrl), String.class)).thenReturn(payload);
-        when(pluginRepository.findByExternalId("c7070ad448464ec681f205fc849cf8a46621")).thenReturn(Optional.of(existing));
+        when(pluginRepository.findFirstByExternalIdOrderByIdAsc("c7070ad448464ec681f205fc849cf8a46621")).thenReturn(Optional.of(existing));
         when(pluginRepository.findById(17)).thenReturn(Optional.of(existing));
         when(restTemplate.getForObject(URI.create(newPluginUrl), String.class)).thenReturn("//@id:c7070ad448464ec681f205fc849cf8a46621\n//@version:2\nnew-body");
         when(pluginRepository.save(any(Plugin.class))).thenAnswer(invocation -> invocation.getArgument(0));
@@ -515,8 +716,8 @@ class PluginServiceTest {
                 """;
 
         when(restTemplate.getForObject(URI.create(sourceUrl), String.class)).thenReturn(payload);
-        when(pluginRepository.findByExternalId("c7070ad448464ec681f205fc849cf8a46621")).thenReturn(Optional.empty());
-        when(pluginRepository.findByUrl(firstPluginUrl)).thenReturn(Optional.empty());
+        when(pluginRepository.findFirstByExternalIdOrderByIdAsc("c7070ad448464ec681f205fc849cf8a46621")).thenReturn(Optional.empty());
+        when(pluginRepository.findFirstByUrlOrderByIdAsc(firstPluginUrl)).thenReturn(Optional.empty());
         when(restTemplate.getForObject(URI.create(firstPluginUrl), String.class)).thenReturn("//@id:c7070ad448464ec681f205fc849cf8a46621\n//@version:1\nfirst-body");
         when(pluginRepository.save(any(Plugin.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
@@ -538,7 +739,7 @@ class PluginServiceTest {
                 """;
 
         when(restTemplate.getForObject(URI.create(sourceUrl), String.class)).thenReturn(payload);
-        when(pluginRepository.findByUrl(pluginUrl)).thenReturn(Optional.empty());
+        when(pluginRepository.findFirstByUrlOrderByIdAsc(pluginUrl)).thenReturn(Optional.empty());
         when(restTemplate.getForObject(URI.create(pluginUrl), String.class)).thenReturn("//@version:1\ninvalid-body");
         when(pluginRepository.save(any(Plugin.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
@@ -571,7 +772,7 @@ class PluginServiceTest {
         existing.setContent("old");
 
         when(restTemplate.getForObject(URI.create(sourceUrl), String.class)).thenReturn(payload);
-        when(pluginRepository.findByUrl(pluginUrl)).thenReturn(Optional.of(existing));
+        when(pluginRepository.findFirstByUrlOrderByIdAsc(pluginUrl)).thenReturn(Optional.of(existing));
         when(pluginRepository.findById(13)).thenReturn(Optional.of(existing));
         when(restTemplate.getForObject(URI.create(pluginUrl), String.class)).thenReturn("//@version:2\nnew-body");
         when(pluginRepository.save(any(Plugin.class))).thenAnswer(invocation -> invocation.getArgument(0));
@@ -601,7 +802,7 @@ class PluginServiceTest {
         existing.setContent("stable");
 
         when(restTemplate.getForObject(URI.create(sourceUrl), String.class)).thenReturn(payload);
-        when(pluginRepository.findByUrl(pluginUrl)).thenReturn(Optional.of(existing));
+        when(pluginRepository.findFirstByUrlOrderByIdAsc(pluginUrl)).thenReturn(Optional.of(existing));
 
         PluginService.ImportResult result = pluginService.importFromSource(sourceUrl);
 
@@ -630,7 +831,7 @@ class PluginServiceTest {
         existing.setContent("encrypted-text");
 
         when(restTemplate.getForObject(URI.create(sourceUrl), String.class)).thenReturn(payload);
-        when(pluginRepository.findByExternalId(externalId)).thenReturn(Optional.of(existing));
+        when(pluginRepository.findFirstByExternalIdOrderByIdAsc(externalId)).thenReturn(Optional.of(existing));
         when(restTemplate.getForObject(URI.create(newPluginUrl), String.class)).thenReturn("class Spider: pass");
         when(pluginRepository.findById(12)).thenReturn(Optional.of(existing));
         when(pluginRepository.save(any(Plugin.class))).thenAnswer(invocation -> invocation.getArgument(0));
@@ -660,8 +861,8 @@ class PluginServiceTest {
         existing.setContent("stable");
 
         when(restTemplate.getForObject(URI.create(sourceUrl), String.class)).thenReturn(payload);
-        when(pluginRepository.findByExternalId("c7070ad448464ec681f205fc849cf8a46621")).thenReturn(Optional.empty());
-        when(pluginRepository.findByUrl(pluginUrl)).thenReturn(Optional.of(existing));
+        when(pluginRepository.findFirstByExternalIdOrderByIdAsc("c7070ad448464ec681f205fc849cf8a46621")).thenReturn(Optional.empty());
+        when(pluginRepository.findFirstByUrlOrderByIdAsc(pluginUrl)).thenReturn(Optional.of(existing));
         when(pluginRepository.findById(11)).thenReturn(Optional.of(existing));
         when(pluginRepository.save(any(Plugin.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
@@ -691,7 +892,7 @@ class PluginServiceTest {
         existing.setUrl(pluginUrl);
         existing.setContent("stable");
 
-        when(pluginRepository.findByUrl(pluginUrl)).thenReturn(Optional.of(existing));
+        when(pluginRepository.findFirstByUrlOrderByIdAsc(pluginUrl)).thenReturn(Optional.of(existing));
         when(pluginRepository.findById(8)).thenReturn(Optional.of(existing));
         when(restTemplate.getForObject(any(URI.class), eq(String.class))).thenAnswer(invocation -> {
             URI uri = invocation.getArgument(0);
@@ -717,7 +918,7 @@ class PluginServiceTest {
 
     @Test
     void upsertWebPageInsertsNewRowAtFrontOfPlugins() {
-        when(pluginRepository.findByUrl("/static/webhome/pages/emby.html")).thenReturn(Optional.empty());
+        when(pluginRepository.findFirstByUrlOrderByIdAsc("/static/webhome/pages/emby.html")).thenReturn(Optional.empty());
         when(pluginRepository.save(any(Plugin.class))).thenAnswer(invocation -> {
             Plugin saved = invocation.getArgument(0);
             if (saved.getId() == null) {
@@ -740,7 +941,7 @@ class PluginServiceTest {
         existing.setId(5);
         existing.setUrl("/static/webhome/pages/emby.html");
         existing.setName("emby");
-        when(pluginRepository.findByUrl("/static/webhome/pages/emby.html")).thenReturn(Optional.of(existing));
+        when(pluginRepository.findFirstByUrlOrderByIdAsc("/static/webhome/pages/emby.html")).thenReturn(Optional.of(existing));
         when(pluginRepository.save(existing)).thenReturn(existing);
 
         pluginService.upsertWebPage("/static/webhome/pages/emby.html", "emby");
@@ -768,7 +969,7 @@ class PluginServiceTest {
         local.setContent("local-body");
 
         when(restTemplate.getForObject(URI.create(sourceUrl), String.class)).thenReturn(payload);
-        when(pluginRepository.findByExternalId("abc123")).thenReturn(Optional.of(local));
+        when(pluginRepository.findFirstByExternalIdOrderByIdAsc("abc123")).thenReturn(Optional.of(local));
 
         PluginService.ImportResult result = pluginService.importFromSource(sourceUrl);
 
@@ -790,7 +991,7 @@ class PluginServiceTest {
         when(settingRepository.findById(PluginService.AUTO_UPDATE_URL_SETTING))
                 .thenReturn(Optional.of(new Setting(PluginService.AUTO_UPDATE_URL_SETTING, sourceUrl)));
         when(restTemplate.getForObject(URI.create(sourceUrl), String.class)).thenReturn("[\"py/demo.txt\"]");
-        when(pluginRepository.findByUrl(pluginUrl)).thenReturn(Optional.empty());
+        when(pluginRepository.findFirstByUrlOrderByIdAsc(pluginUrl)).thenReturn(Optional.empty());
         when(restTemplate.getForObject(URI.create(pluginUrl), String.class)).thenReturn("body");
         when(pluginRepository.save(any(Plugin.class))).thenAnswer(invocation -> invocation.getArgument(0));
 

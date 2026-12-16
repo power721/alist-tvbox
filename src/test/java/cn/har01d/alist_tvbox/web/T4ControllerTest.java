@@ -411,7 +411,7 @@ class T4ControllerTest {
         Plugin plugin = new Plugin();
         plugin.setId(9);
         plugin.setUrl("https://up.example/spider.txt");
-        when(pluginRepository.findByExternalId("plugin-9")).thenReturn(java.util.Optional.empty());
+        when(pluginRepository.findFirstByExternalIdOrderByIdAsc("plugin-9")).thenReturn(java.util.Optional.empty());
         when(pluginRepository.findById(9)).thenReturn(java.util.Optional.of(plugin));
         when(pluginWorkerService.isAvailable()).thenReturn(true);
         when(pluginWorkerService.call(eq("plugin-9"), org.mockito.ArgumentMatchers.anyString(),
@@ -429,7 +429,7 @@ class T4ControllerTest {
         Plugin plugin = new Plugin();
         plugin.setId(9);
         plugin.setUrl("https://up.example/spider.txt");
-        when(pluginRepository.findByExternalId("plugin-9")).thenReturn(java.util.Optional.empty());
+        when(pluginRepository.findFirstByExternalIdOrderByIdAsc("plugin-9")).thenReturn(java.util.Optional.empty());
         when(pluginRepository.findById(9)).thenReturn(java.util.Optional.of(plugin));
         when(pluginWorkerService.isAvailable()).thenReturn(false);
 
@@ -444,7 +444,7 @@ class T4ControllerTest {
         plugin.setId(9);
         plugin.setUrl("https://up.example/spider.txt");
         plugin.setT4Visible(false);
-        when(pluginRepository.findByExternalId("plugin-9")).thenReturn(java.util.Optional.empty());
+        when(pluginRepository.findFirstByExternalIdOrderByIdAsc("plugin-9")).thenReturn(java.util.Optional.empty());
         when(pluginRepository.findById(9)).thenReturn(java.util.Optional.of(plugin));
 
         assertThrows(NotFoundException.class,

@@ -39,7 +39,11 @@ import lombok.extern.slf4j.Slf4j;
 @Slf4j
 @Service
 public class PluginService {
+    // 清单候选按序探测: v3(含 name/tags 预览元数据) 优先, v2 兜底
+    private static final List<String> PLUGIN_INDEX_FILES = List.of("spiders_v3.json", "spiders_v2.json");
     private static final String PLUGIN_INDEX_FILE = "spiders_v2.json";
+    // 漫画源(playerContent 返回 pics:// 图集)仅 atv-player 支持渲染, TVBox 系宿主导入后无法播放, 按清单 tags 跳过
+    private static final Set<String> UNSUPPORTED_TAGS = Set.of("漫画");
     private static final Pattern PLUGIN_ID = Pattern.compile("(?m)^\\s*//@id:([^\\s]+)\\s*$");
     private static final Pattern PYTHON_PLUGIN_ID = Pattern.compile(
             "(?m)^\\s*PLUGIN_ID\\s*=\\s*['\"]([^'\"]+)['\"]\\s*(?:#.*)?$");
@@ -99,7 +103,31 @@ public class PluginService {
     ) {
     }
 
-    private record ImportEntry(String url, String externalId, Integer version, boolean valid) {
+    /** 导入前预览条目: 名称/分类/版本/校验与安装状态, 不下载插件本体。status: new|update|latest|unsupported|local|invalid。 */
+    public record PluginPreviewEntry(
+            String url,
+            String file,
+            String name,
+            String externalId,
+            Integer version,
+            List<String> tags,
+            boolean valid,
+            boolean supported,
+            boolean installed,
+            Integer installedVersion,
+            String status
+    ) {
+    }
+
+    public record PluginPreviewResult(String sourceUrl, List<PluginPreviewEntry> entries) {
+    }
+
+    // file: 清单内声明的相对路径(展示用); url: 解析后的插件下载地址(身份/导入用)
+    private record ImportEntry(String url, String file, String name, String externalId, Integer version, boolean valid, List<String> tags) {
+
+        boolean hasUnsupportedTag() {
+            return !tags.isEmpty() && tags.stream().anyMatch(UNSUPPORTED_TAGS::contains);
+        }
     }
 
     private record DownloadedPlugin(String body, String sourceName, String externalId, Integer version) {
@@ -139,7 +167,7 @@ public class PluginService {
         }
         DownloadedPlugin downloaded = new DownloadedPlugin(body, name, extractPluginId(body), extractPluginVersion(body));
 
-        Plugin existing = pluginRepository.findByUrl(url).orElse(null);
+        Plugin existing = pluginRepository.findFirstByUrlOrderByIdAsc(url).orElse(null);
         if (existing != null) {
             applyDownloadedPlugin(existing, downloaded, null, shouldUpdateName(existing));
             existing.setLastCheckedAt(OffsetDateTime.now());
@@ -151,7 +179,7 @@ public class PluginService {
         plugin.setUrl(url);
         applyDownloadedPlugin(plugin, downloaded, null, false);
         if (StringUtils.isNotBlank(plugin.getExternalId())
-                && pluginRepository.findByExternalId(plugin.getExternalId())
+                && pluginRepository.findFirstByExternalIdOrderByIdAsc(plugin.getExternalId())
                         .filter(other -> !url.equals(other.getUrl()))
                         .isPresent()) {
             log.warn("externalId [{}] 与现有插件冲突，文件-backed 插件 [{}] 丢弃 externalId", plugin.getExternalId(), url);
@@ -170,7 +198,7 @@ public class PluginService {
      */
     @Transactional
     public Plugin upsertWebPage(String url, String fallbackName) {
-        Plugin existing = pluginRepository.findByUrl(url).orElse(null);
+        Plugin existing = pluginRepository.findFirstByUrlOrderByIdAsc(url).orElse(null);
         if (existing != null) {
             existing.setLastCheckedAt(OffsetDateTime.now());
             existing.setLastError("");
@@ -242,9 +270,18 @@ public class PluginService {
     }
 
     public ImportResult importFromSource(String url) {
+        return importFromSource(url, null);
+    }
+
+    /**
+     * 导入仓库清单。selected 为空/未传 → 全量导入(订阅对齐/兼容旧调用);
+     * 传入则只导入勾选的插件地址(导入前预览 UI 勾选后提交)。漫画类条目无论是否勾选一律跳过。
+     */
+    public ImportResult importFromSource(String url, List<String> selected) {
         String sourceUrl = resolveImportSource(url);
-        String payload = downloadText(sourceUrl, PLUGIN_INDEX_FILE + " 不可访问");
+        String payload = downloadText(sourceUrl, "清单文件不可访问");
         List<ImportEntry> pluginUrls = readPluginUrls(payload, sourceUrl);
+        Set<String> selectedUrls = selected == null ? null : new LinkedHashSet<>(selected);
         List<String> created = new ArrayList<>();
         List<String> refreshed = new ArrayList<>();
         List<String> skipped = new ArrayList<>();
@@ -254,6 +291,16 @@ public class PluginService {
         for (ImportEntry entry : pluginUrls) {
             String normalizedPluginUrl = StringUtils.trimToNull(entry.url());
             if (normalizedPluginUrl == null) {
+                continue;
+            }
+            // 漫画源仅 atv-player 支持渲染, TVBox 系宿主跳过不导入
+            if (entry.hasUnsupportedTag()) {
+                skipped.add(normalizedPluginUrl);
+                continue;
+            }
+            // 预览勾选导入: 未勾选的条目跳过
+            if (selectedUrls != null && !selectedUrls.contains(normalizedPluginUrl)) {
+                skipped.add(normalizedPluginUrl);
                 continue;
             }
             String dedupeKey = StringUtils.trimToNull(entry.externalId());
@@ -323,6 +370,87 @@ public class PluginService {
                 skipped,
                 failed
         );
+    }
+
+    /**
+     * 导入前预览: 解析清单但不下载插件本体、不落库, 返回每个爬虫的名称/分类/版本/安装状态,
+     * 供前端搜索、筛选、勾选后再按勾选导入(importFromSource(url, selected))。
+     */
+    public PluginPreviewResult previewFromSource(String url) {
+        String sourceUrl = resolveImportSource(url);
+        String payload = downloadText(sourceUrl, "清单文件不可访问");
+        List<ImportEntry> pluginUrls = readPluginUrls(payload, sourceUrl);
+        List<PluginPreviewEntry> entries = new ArrayList<>();
+        for (ImportEntry entry : pluginUrls) {
+            String normalizedPluginUrl = StringUtils.trimToNull(entry.url());
+            if (normalizedPluginUrl == null) {
+                continue;
+            }
+            boolean supported = !entry.hasUnsupportedTag();
+            Plugin existing = findExistingPlugin(normalizedPluginUrl, entry.externalId());
+            boolean installed = existing != null;
+            entries.add(new PluginPreviewEntry(
+                    normalizedPluginUrl,
+                    entry.file(),
+                    resolveDisplayName(entry),
+                    entry.externalId(),
+                    entry.version(),
+                    entry.tags(),
+                    entry.valid(),
+                    supported,
+                    installed,
+                    installed ? existing.getVersion() : null,
+                    resolvePreviewStatus(entry, supported, existing)
+            ));
+        }
+        return new PluginPreviewResult(sourceUrl, entries);
+    }
+
+    // 预览状态优先级: unsupported > local > invalid > new / latest / update
+    private String resolvePreviewStatus(ImportEntry entry, boolean supported, Plugin existing) {
+        if (!supported) {
+            return "unsupported";
+        }
+        if (existing != null && isUserManagedPlugin(existing)) {
+            return "local";
+        }
+        if (!entry.valid()) {
+            return "invalid";
+        }
+        if (existing == null) {
+            return "new";
+        }
+        if (entry.version() != null && entry.version().equals(existing.getVersion())) {
+            return "latest";
+        }
+        return "update";
+    }
+
+    /** 展示名: 清单 name(v3) 优先, v1/v2 无 name 时回退文件名去扩展名(URL 解码)。 */
+    private String resolveDisplayName(ImportEntry entry) {
+        String name = StringUtils.trimToNull(entry.name());
+        if (name != null) {
+            return name;
+        }
+        String raw = StringUtils.defaultIfBlank(entry.file(), entry.url());
+        int slash = Math.max(raw.lastIndexOf('/'), raw.lastIndexOf('\\'));
+        if (slash >= 0) {
+            raw = raw.substring(slash + 1);
+        }
+        int query = raw.indexOf('?');
+        if (query >= 0) {
+            raw = raw.substring(0, query);
+        }
+        int dot = raw.lastIndexOf('.');
+        if (dot > 0) {
+            raw = raw.substring(0, dot);
+        }
+        try {
+            // URLDecoder 是 query 语义会把 + 解成空格, 先转义保住字面 +
+            return URLDecoder.decode(raw.replace("+", "%2B"), StandardCharsets.UTF_8);
+        } catch (IllegalArgumentException e) {
+            return raw;
+        }
     }
 
     /**
@@ -455,7 +583,7 @@ public class PluginService {
     }
 
     private void validateUrlUniqueness(String url, Integer currentId) {
-        pluginRepository.findByUrl(url).ifPresent(other -> {
+        pluginRepository.findFirstByUrlOrderByIdAsc(url).ifPresent(other -> {
             if (currentId == null || !other.getId().equals(currentId)) {
                 throw new BadRequestException("插件地址重复");
             }
@@ -467,7 +595,7 @@ public class PluginService {
         if (id == null) {
             return;
         }
-        pluginRepository.findByExternalId(id).ifPresent(other -> {
+        pluginRepository.findFirstByExternalIdOrderByIdAsc(id).ifPresent(other -> {
             if (currentId == null || !other.getId().equals(currentId)) {
                 throw new BadRequestException("插件ID重复");
             }
@@ -477,12 +605,12 @@ public class PluginService {
     private Plugin findExistingPlugin(String url, String externalId) {
         String id = StringUtils.trimToNull(externalId);
         if (id != null) {
-            Plugin existing = pluginRepository.findByExternalId(id).orElse(null);
+            Plugin existing = pluginRepository.findFirstByExternalIdOrderByIdAsc(id).orElse(null);
             if (existing != null) {
                 return existing;
             }
         }
-        return pluginRepository.findByUrl(url).orElse(null);
+        return pluginRepository.findFirstByUrlOrderByIdAsc(url).orElse(null);
     }
 
     private String resolveImportSource(String url) {
@@ -514,8 +642,12 @@ public class PluginService {
         } catch (Exception e) {
             throw new BadRequestException("仓库地址不正确", e);
         }
+        String matchedIndex = PLUGIN_INDEX_FILES.stream()
+                .filter(index -> StringUtils.endsWith(uri.getPath(), "/" + index))
+                .findFirst()
+                .orElse(null);
         if (!"github.com".equalsIgnoreCase(uri.getHost())) {
-            if (StringUtils.endsWith(uri.getPath(), "/" + PLUGIN_INDEX_FILE)) {
+            if (matchedIndex != null) {
                 return List.of(uri.toString());
             }
             throw new BadRequestException("不支持的仓库地址");
@@ -526,16 +658,24 @@ public class PluginService {
         }
         String owner = segments[0];
         String repo = segments[1];
-        if (segments.length >= 5 && "raw".equals(segments[2]) && "refs".equals(segments[3]) && StringUtils.endsWith(uri.getPath(), "/" + PLUGIN_INDEX_FILE)) {
+        if (segments.length >= 5 && "raw".equals(segments[2]) && "refs".equals(segments[3]) && matchedIndex != null) {
             return List.of(uri.toString());
         }
         if (segments.length >= 4 && ("blob".equals(segments[2]) || "tree".equals(segments[2]))) {
-            return List.of("https://github.com/" + owner + "/" + repo + "/raw/refs/heads/" + segments[3] + "/" + PLUGIN_INDEX_FILE);
+            return resolveBranchCandidates(owner, repo, segments[3]);
         }
-        return List.of(
-                "https://github.com/" + owner + "/" + repo + "/raw/refs/heads/master/" + PLUGIN_INDEX_FILE,
-                "https://github.com/" + owner + "/" + repo + "/raw/refs/heads/main/" + PLUGIN_INDEX_FILE
-        );
+        List<String> candidates = new ArrayList<>();
+        for (String branch : List.of("master", "main")) {
+            candidates.addAll(resolveBranchCandidates(owner, repo, branch));
+        }
+        return candidates;
+    }
+
+    /** 指定分支的清单候选: v3 优先于 v2。 */
+    private List<String> resolveBranchCandidates(String owner, String repo, String branch) {
+        return PLUGIN_INDEX_FILES.stream()
+                .map(index -> "https://github.com/" + owner + "/" + repo + "/raw/refs/heads/" + branch + "/" + index)
+                .toList();
     }
 
     private String downloadPlugin(String url) {
@@ -686,35 +826,70 @@ public class PluginService {
     private List<ImportEntry> readPluginUrls(String payload, String sourceUrl) {
         try {
             JsonNode root = objectMapper.readTree(payload);
-            if (!root.isArray()) {
-                throw new BadRequestException(PLUGIN_INDEX_FILE + " 格式不正确");
+            // 双形状: v3 信封 {version, generated_at, entries:[...]} 或 v2 顶层数组(兼容第三方仓库)
+            JsonNode items;
+            if (root.isArray()) {
+                items = root;
+            } else if (root.isObject() && root.path("entries").isArray()) {
+                items = root.path("entries");
+            } else {
+                throw new BadRequestException("清单文件格式不正确");
             }
             List<ImportEntry> urls = new ArrayList<>();
-            for (JsonNode node : root) {
+            for (JsonNode node : items) {
                 if (node.isTextual()) {
-                    urls.add(new ImportEntry(resolvePluginUrl(sourceUrl, node.asText()), null, null, true));
+                    String file = node.asText();
+                    urls.add(new ImportEntry(resolvePluginUrl(sourceUrl, file), file, null, null, null, true, List.of()));
                     continue;
                 }
                 if (node.isObject()) {
                     String file = StringUtils.trimToNull(node.path("file").asText(null));
                     if (file == null) {
-                        throw new BadRequestException(PLUGIN_INDEX_FILE + " 格式不正确");
+                        throw new BadRequestException("清单文件格式不正确");
                     }
+                    String name = StringUtils.trimToNull(node.path("name").asText(null));
                     String externalId = StringUtils.trimToNull(node.path("id").asText(null));
                     Integer version = node.path("version").canConvertToInt() ? node.path("version").intValue() : null;
                     boolean valid = !node.has("valid") || node.path("valid").asBoolean(true);
-                    urls.add(new ImportEntry(resolvePluginUrl(sourceUrl, file), externalId, version, valid));
+                    urls.add(new ImportEntry(resolvePluginUrl(sourceUrl, file), file, name, externalId, version, valid, readTags(node)));
                     continue;
                 }
-                throw new BadRequestException(PLUGIN_INDEX_FILE + " 格式不正确");
+                throw new BadRequestException("清单文件格式不正确");
             }
             return urls;
         } catch (Exception e) {
             if (e instanceof BadRequestException badRequestException) {
                 throw badRequestException;
             }
-            throw new BadRequestException(PLUGIN_INDEX_FILE + " 格式不正确", e);
+            throw new BadRequestException("清单文件格式不正确", e);
         }
+    }
+
+    /** 清单条目 tags 字段: 数组 ["漫画"] 或逗号串 "漫画,影视"(与加密包 //@tags: 头同构), 缺省空表。 */
+    private List<String> readTags(JsonNode node) {
+        JsonNode tags = node.path("tags");
+        if (tags.isArray()) {
+            List<String> result = new ArrayList<>();
+            for (JsonNode tag : tags) {
+                String value = StringUtils.trimToNull(tag.asText(null));
+                if (value != null) {
+                    result.add(value);
+                }
+            }
+            return result;
+        }
+        String text = StringUtils.trimToNull(tags.asText(null));
+        if (text == null) {
+            return List.of();
+        }
+        List<String> result = new ArrayList<>();
+        for (String tag : text.split(",")) {
+            String value = StringUtils.trimToNull(tag);
+            if (value != null) {
+                result.add(value);
+            }
+        }
+        return result;
     }
 
     private String resolvePluginUrl(String sourceUrl, String path) {

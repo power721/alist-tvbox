@@ -78,3 +78,21 @@ test('qq music qr dialog polls backend and saves extend', () => {
   assert.equal(dialogSource.includes("'/api/subscription-sources/' + props.source.id"), true)
   assert.equal(dialogSource.includes('setInterval(check, 1500)'), true)
 })
+
+test('previews manifest before import and posts selected urls', () => {
+  assert.equal(viewSource.includes("'/api/plugins/preview'"), true)
+  assert.equal(viewSource.includes('selected: pluginPreviewSelection.value'), true)
+  assert.equal(viewSource.includes('@click="previewPlugins"'), true)
+  // 默认只勾选需要动作的条目(新增/可更新)
+  assert.equal(viewSource.includes("entry.status === 'new' || entry.status === 'update'"), true)
+})
+
+test('supports search and tag/status filters in plugin import preview', () => {
+  assert.equal(viewSource.includes('pluginPreviewFiltered'), true)
+  assert.equal(viewSource.includes('pluginPreviewTagOptions'), true)
+  assert.equal(viewSource.includes('pluginPreviewStatusMeta'), true)
+  assert.equal(viewSource.includes('checkAllFilteredPluginPreview'), true)
+  assert.equal(viewSource.includes('uncheckAllFilteredPluginPreview'), true)
+  // 不支持的漫画条目禁止勾选, 不会导入
+  assert.equal(viewSource.includes(':disabled="!scope.row.supported"'), true)
+})

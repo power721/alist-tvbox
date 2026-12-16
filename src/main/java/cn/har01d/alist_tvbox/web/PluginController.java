@@ -24,7 +24,11 @@ public class PluginController {
     private final PluginService pluginService;
     private final PluginFileSyncService pluginFileSyncService;
 
-    private record PluginImportRequest(String url) {
+    // selected: 导入前预览勾选的插件地址列表; null/空=全量导入(兼容旧调用)
+    private record PluginImportRequest(String url, List<String> selected) {
+    }
+
+    private record PluginPreviewRequest(String url) {
     }
 
     private record PluginBatchDeleteRequest(List<Integer> ids) {
@@ -47,9 +51,14 @@ public class PluginController {
         return pluginService.create(plugin);
     }
 
+    @PostMapping("/preview")
+    public PluginService.PluginPreviewResult previewPlugins(@RequestBody PluginPreviewRequest request) {
+        return pluginService.previewFromSource(request.url());
+    }
+
     @PostMapping("/import")
     public PluginService.ImportResult importPlugins(@RequestBody PluginImportRequest request) {
-        return pluginService.importFromSource(request.url());
+        return pluginService.importFromSource(request.url(), request.selected());
     }
 
     @PutMapping("/{id}")

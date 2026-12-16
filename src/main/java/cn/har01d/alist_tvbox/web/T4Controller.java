@@ -345,7 +345,7 @@ public class T4Controller {
 
     /** 配置站点 key → 插件(pluginSiteKey 反查:externalId 优先,回落 plugin-{id})。 */
     private Plugin findPluginBySiteKey(String key) {
-        var byExternal = pluginRepository.findByExternalId(key);
+        var byExternal = pluginRepository.findFirstByExternalIdOrderByIdAsc(key);
         if (byExternal.isPresent()) {
             return byExternal.get();
         }

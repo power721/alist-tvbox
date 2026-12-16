@@ -617,12 +617,12 @@ public class SyncService {
 
                     // 优先用 externalId
                     if (StringUtils.isNotBlank(remote.getExternalId())) {
-                        existing = pluginRepository.findByExternalId(remote.getExternalId()).orElse(null);
+                        existing = pluginRepository.findFirstByExternalIdOrderByIdAsc(remote.getExternalId()).orElse(null);
                     }
 
                     // 回退到 url
                     if (existing == null && StringUtils.isNotBlank(remote.getUrl())) {
-                        existing = pluginRepository.findByUrl(remote.getUrl()).orElse(null);
+                        existing = pluginRepository.findFirstByUrlOrderByIdAsc(remote.getUrl()).orElse(null);
                     }
 
                     if (existing != null) {
