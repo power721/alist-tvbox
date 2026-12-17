@@ -13,18 +13,23 @@ on:
       - 'scripts/update_new.sh'
       - 'scripts/update_xiaoya.sh'
 
+permissions:
+  contents: read
+
 jobs:
   send-scripts:
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout code
-        uses: actions/checkout@v6
+        uses: actions/checkout@v6.1.0
+        with:
+          persist-credentials: false
 
       - name: Send files
         env:
           ssh_host: ${{ secrets.SSH_HOST }}
         if: ${{ env.ssh_host != '' }}
-        uses: appleboy/scp-action@v1
+        uses: appleboy/scp-action@v1.0.0
         with:
           host: ${{ secrets.SSH_HOST }}
           port: 22
