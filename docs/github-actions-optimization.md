@@ -556,3 +556,12 @@ notify:
 - ✅ 用户只收到成功发布的通知
 - ✅ 避免"发布失败"的负面通知
 - ✅ 保持用户频道的信息质量
+
+## Action versions (actions.lock)
+
+`.github/workflows/actions.lock` records the commit each workflow action resolves to, and the runner uses those commits. After adding a workflow or changing a `uses:` line, regenerate it at the repository root with the [gh actions-lock](https://docs.github.com/en/actions/how-tos/secure-your-work/lock-workflow-dependencies) extension and commit it with the change:
+
+```bash
+gh extension install github/gh-actions-lock   # once
+gh actions-lock
+```
