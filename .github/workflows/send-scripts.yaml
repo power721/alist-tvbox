@@ -13,6 +13,9 @@ on:
       - 'scripts/update_new.sh'
       - 'scripts/update_xiaoya.sh'
 
+permissions:
+  contents: read
+
 jobs:
   send-scripts:
     runs-on: ubuntu-24.04

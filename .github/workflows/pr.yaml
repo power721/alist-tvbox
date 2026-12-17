@@ -13,6 +13,9 @@ on:
       - 'scripts/alist-tvbox.sh'
       - '.github/ISSUE_TEMPLATE/**'
 
+permissions:
+  contents: read
+
 jobs:
   # Job 1: 构建基础资源
   build-base:

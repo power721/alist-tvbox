@@ -3,6 +3,9 @@ name: 'release base new'
 on:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   release:
     runs-on: ubuntu-24.04

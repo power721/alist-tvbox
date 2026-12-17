@@ -38,6 +38,9 @@ on:
       - '.github/workflows/release.yaml'
       - '.github/ISSUE_TEMPLATE/**'
 
+permissions:
+  contents: read
+
 jobs:
   # Job 1: 构建基础资源
   build-base:

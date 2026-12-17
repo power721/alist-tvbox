@@ -5,6 +5,9 @@ on:
     tags:
       - '*'
 
+permissions:
+  contents: read
+
 jobs:
   # Job 1: 构建基础资源（web UI + Maven jar）
   build-base:
@@ -263,6 +266,8 @@ jobs:
   create-release:
     needs: test-images
     runs-on: ubuntu-24.04
+    permissions:
+      contents: write # softprops/action-gh-release creates the release
     steps:
       - name: Checkout code
         uses: actions/checkout@v6

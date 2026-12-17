@@ -5,6 +5,9 @@ on:
     tags:
       - '*'
 
+permissions:
+  contents: read
+
 jobs:
   # Job 1: 构建基础资源（web UI + Maven jar）
   build-base:
