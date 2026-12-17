@@ -55,6 +55,8 @@ jobs:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
       - name: Set APP version
+        env:
+          HEAD_COMMIT_MESSAGE: ${{ github.event.head_commit.message }}
         run: |
           mkdir data
           export TZ=Asia/Shanghai
@@ -62,7 +64,7 @@ jobs:
           num2=$(date +%j)
           sum=$((($num1 - 2023) * 366 + $num2))
           echo $sum.$(date +%H%M)-dev > data/version
-          echo ${{ github.event.head_commit.message }} >> data/version
+          echo "$HEAD_COMMIT_MESSAGE" >> data/version
           cp data/version data/app_version
           cat data/version
       - name: Build docker and push

@@ -96,11 +96,13 @@ jobs:
         run: java -Djarmode=tools -jar alist-tvbox-1.0.jar extract --layers --launcher --destination . --force
 
       - name: Set APP version
+        env:
+          HEAD_COMMIT_MESSAGE: ${{ github.event.head_commit.message }}
         run: |
           [ -d data ] || mkdir data
           export TZ=Asia/Shanghai
           echo $((($(date +%Y) - 2023) * 366 + $(date +%j | sed 's/^0*//'))).$(date +%H%M) > data/version
-          echo "${{ github.event.head_commit.message }}" >> data/version
+          echo "$HEAD_COMMIT_MESSAGE" >> data/version
           cp data/version data/app_version
           cat data/version
 
