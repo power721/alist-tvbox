@@ -127,8 +127,10 @@ EOF
 
     log_info "Index version: local=$local_ver, remote=$remote"
 
-    compare_version "$local_ver" "$remote"
-    case $? in
+    # compare_version 三态返回 0/1/2,裸调非 0 会被 set -e 中断脚本,须挂 || 捕获
+    result=0
+    compare_version "$local_ver" "$remote" || result=$?
+    case "$result" in
       0)
         log_info "Index is up to date"
         ;;
@@ -199,13 +201,16 @@ check_sqlite_writable
 
 mkdir -p /var/cache/nginx/image
 
+# /index 等软链在容器文件系统内,重建容器即丢失;而 .init 标记在镜像声明的匿名卷
+# /opt/alist/data 中跨重建存活,会被误判为已初始化,故目录与软链每次启动都要重建(幂等)
+init_directories
+setup_symlinks
+
 if is_initialized; then
   log_info "Already initialized, running update tasks"
   update_movie
 else
   log_info "Running first-time xiaoya initialization"
-  init_directories
-  setup_symlinks
   xiaoya_first_init
   mark_initialized
 fi

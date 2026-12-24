@@ -1,3 +1,7 @@
+# 任何一步失败(下载/解压/写入)都必须非 0 退出:IndexService 依退出码决定是否更新
+# index_version,静默吞错会造成版本号与磁盘不一致的假成功
+set -e
+
 if [ $# -gt 0 ]; then
   remote=$1
 
@@ -39,6 +43,6 @@ if [ $# -gt 0 ]; then
     mv index*.txt /index/
     echo $(date) "update index successfully, your new version.txt is $remote"
     echo "$remote" >/index/version.txt
-    rm -f rm index.*
+    rm -f index.*
   fi
 fi
