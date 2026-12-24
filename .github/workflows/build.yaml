@@ -38,13 +38,18 @@ on:
       - '.github/workflows/release.yaml'
       - '.github/ISSUE_TEMPLATE/**'
 
+permissions:
+  contents: read
+
 jobs:
   # Job 1: 构建基础资源
   build-base:
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@v6.1.0
+        with:
+          persist-credentials: false
 
       - name: Prepare release
         uses: power721/atv-build-tools/prepare-release@v1
@@ -61,7 +66,7 @@ jobs:
           fi
 
       - name: Setup node
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@v6.5.0
         with:
           node-version: 24
           cache: npm
@@ -78,7 +83,7 @@ jobs:
           VITE_TELEGRAM_INVITE_LINK: ${{ secrets.TELEGRAM_INVITE_LINK }}
 
       - name: setup graalvm
-        uses: graalvm/setup-graalvm@v1
+        uses: graalvm/setup-graalvm@v1.6.11
         with:
           java-version: '25'
           distribution: 'graalvm'
@@ -96,16 +101,18 @@ jobs:
         run: java -Djarmode=tools -jar alist-tvbox-1.0.jar extract --layers --launcher --destination . --force
 
       - name: Set APP version
+        env:
+          HEAD_COMMIT_MESSAGE: ${{ github.event.head_commit.message }}
         run: |
           [ -d data ] || mkdir data
           export TZ=Asia/Shanghai
           echo $((($(date +%Y) - 2023) * 366 + $(date +%j | sed 's/^0*//'))).$(date +%H%M) > data/version
-          echo "${{ github.event.head_commit.message }}" >> data/version
+          echo "$HEAD_COMMIT_MESSAGE" >> data/version
           cp data/version data/app_version
           cat data/version
 
       - name: Upload build artifacts
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: build-artifacts
           path: |
@@ -131,17 +138,19 @@ jobs:
             port: 4568
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@v6.1.0
+        with:
+          persist-credentials: false
 
       - name: Download build artifacts
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@v7.0.0
         with:
           name: build-artifacts
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4
+        uses: docker/setup-buildx-action@v4.4.1
 
       - name: Build ${{ matrix.image.name }} (local only)
-        uses: docker/build-push-action@v7
+        uses: docker/build-push-action@v7.4.0
         with:
           context: .
           file: ${{ matrix.image.dockerfile }}
