@@ -14,6 +14,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.http.server.PathContainer;
 import org.springframework.security.authentication.AbstractAuthenticationToken;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
@@ -22,12 +23,17 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StreamUtils;
 import org.springframework.web.filter.OncePerRequestFilter;
+import org.springframework.web.util.ServletRequestPathUtils;
+import org.springframework.web.util.pattern.PathPattern;
+import org.springframework.web.util.pattern.PathPatternParser;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.Base64;
+import java.util.List;
 import java.util.Set;
+import java.util.stream.Stream;
 
 @Slf4j
 @Component
@@ -81,7 +87,7 @@ public class TokenFilter extends OncePerRequestFilter {
             }
 
             String uri = request.getRequestURI();
-            if (uri.startsWith("/node") || uri.startsWith("/cat")) {
+            if (requiresBasicAuth(request)) {
                 // 完整 basic auth 协议:无/错凭证一律 401 + WWW-Authenticate 挑战,
                 // 客户端(猫影视系,URL 内嵌凭证)凭挑战重试;basic 凭证已随订阅地址下发(含 USER)。
                 // 例外:bundle 自定义爬虫装载器的清单/爬虫/依赖请求(/node/{token}/custom|lib/**)
@@ -149,9 +155,20 @@ public class TokenFilter extends OncePerRequestFilter {
     private static final Set<String> PLAYBACK_SYNC_PATHS = Set.of(
             "/api/playback/event", "/api/playback/events", "/api/playback/changes", "/api/playback/sync");
 
+    private static final List<PathPattern> BASIC_AUTH_PATHS = Stream.of("/node/**", "/cat/**")
+            .map(PathPatternParser.defaultInstance::parse)
+            .toList();
+
+    // getRequestURI() isn't decoded, but Spring MVC matches the routes on the decoded path.
+    // So match with the same PathPattern as the routes, not with a string prefix.
+    private static boolean requiresBasicAuth(HttpServletRequest request) {
+        PathContainer path = ServletRequestPathUtils.parse(request).pathWithinApplication();
+        return BASIC_AUTH_PATHS.stream().anyMatch(pattern -> pattern.matches(path));
+    }
+
     // 装载器资源:清单/爬虫/依赖(/node/{token}/custom/** 与 /node/{token}/lib/**)
     private static boolean isCustomResourcePath(String uri) {
-        return uri.startsWith("/node/") && (uri.contains("/custom/") || uri.contains("/lib/"));
+        return uri.matches("/node/[^/]+/(custom|lib)/.+");
     }
 
     /**

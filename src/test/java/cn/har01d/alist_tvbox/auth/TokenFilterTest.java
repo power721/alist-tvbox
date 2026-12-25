@@ -2,15 +2,21 @@ package cn.har01d.alist_tvbox.auth;
 
 import cn.har01d.alist_tvbox.entity.Setting;
 import cn.har01d.alist_tvbox.entity.SettingRepository;
+import cn.har01d.alist_tvbox.service.SubscriptionService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
@@ -24,6 +30,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -101,6 +108,41 @@ class TokenFilterTest {
 
         assertEquals(401, response.getStatus());
         org.mockito.Mockito.verifyNoInteractions(chain);
+    }
+
+    /** The routes match the decoded path, so percent-encoded spellings must ask for basic auth too. */
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "/node/token/file.js", "/%6eode/token/file.js", "/n%6Fde/token/file.js",
+            "/cat/file.js", "/%63at/file.js", "/%63%61%74/file.js"})
+    void nodeAndCatEndpointsShouldRequireBasicAuthHoweverSpelled(String uri) throws Exception {
+        MockHttpServletRequest request = new MockHttpServletRequest("GET", uri);
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        var chain = mock(jakarta.servlet.FilterChain.class);
+
+        tokenFilter.doFilter(request, response, chain);
+
+        assertEquals(401, response.getStatus());
+        org.mockito.Mockito.verifyNoInteractions(chain);
+    }
+
+    /** Only files in the custom and lib folders right after the token may skip basic auth. */
+    @ParameterizedTest
+    @CsvSource({
+            "/node/token/custom/spider.js, 200", "/node/token/lib/cat.js, 200",
+            "/node/custom/file.js, 401", "/node/lib/file.js, 401", "/node/token/file.js, 401"})
+    void onlyCustomAndLibFoldersShouldSkipBasicAuth(String uri, int status) throws Exception {
+        ObjectProvider<SubscriptionService> provider = mock();
+        when(provider.getIfAvailable()).thenReturn(mock(SubscriptionService.class));
+        ReflectionTestUtils.setField(tokenFilter, "subscriptionService", provider);
+        MockHttpServletRequest request = new MockHttpServletRequest("GET", uri);
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        var chain = mock(jakarta.servlet.FilterChain.class);
+
+        tokenFilter.doFilter(request, response, chain);
+
+        assertEquals(status, response.getStatus());
+        verify(chain, times(status == 200 ? 1 : 0)).doFilter(request, response);
     }
 
     /**
