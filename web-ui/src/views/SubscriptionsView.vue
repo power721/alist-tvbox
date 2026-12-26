@@ -76,6 +76,11 @@
       <a :href="nodeUrl" target="_blank">{{ nodeUrl2 }}</a>
       <el-button size="small" style="margin-left: 8px" @click="copyUrl(nodeUrl2)">复制</el-button>
       <router-link to="/files" style="margin-left: 8px">管理猫源文件 →</router-link>
+      <template v-if="store.admin">
+        <span class="hint" style="margin-left: 16px">T4站点桥：</span>
+        <el-switch v-model="catT4Enabled" inline-prompt active-text="开" inactive-text="关" @change="saveCatT4"/>
+        <span class="hint">插件源/YouTube 自动并入站点列表,App 内刷新配置生效(配置页 T4 区域有同名开关)。</span>
+      </template>
     </el-row>
     <el-row>
       PG包本地： {{ pgLocal }}
@@ -1321,6 +1326,7 @@ const zxRemote2 = ref('')
 const xsLocal = ref('')
 const xsRemote = ref('')
 const autoUpdatePg = ref(true)
+const catT4Enabled = ref(true)
 const autoUpdateZx = ref(true)
 const autoUpdateXs = ref(true)
 const updateAction = ref(false)
@@ -3551,6 +3557,12 @@ const saveAutoUpdate = (name: string, value: boolean) => {
   })
 }
 
+const saveCatT4 = () => {
+  axios.post('/api/settings', {name: 'cat_t4_enabled', value: String(catT4Enabled.value)}).then(() => {
+    ElMessage.success(catT4Enabled.value ? '已开启 T4 站点桥' : '已关闭 T4 站点桥')
+  })
+}
+
 const load = () => {
   console.log('📋 开始加载订阅列表')
   console.time('load-subscriptions')
@@ -3594,6 +3606,9 @@ const loadVersion = () => {
   })
   axios.get('/api/settings/auto_update_pg').then(({data}) => {
     autoUpdatePg.value = data?.value !== 'false'
+  })
+  axios.get('/api/settings/cat_t4_enabled').then(({data}) => {
+    catT4Enabled.value = data?.value !== 'false'
   })
   axios.get('/api/settings/auto_update_zx').then(({data}) => {
     autoUpdateZx.value = data?.value !== 'false'

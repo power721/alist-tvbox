@@ -4,6 +4,7 @@ import cn.har01d.alist_tvbox.dto.TokenDto;
 import cn.har01d.alist_tvbox.entity.Device;
 import cn.har01d.alist_tvbox.entity.DeviceRepository;
 import cn.har01d.alist_tvbox.exception.NotFoundException;
+import cn.har01d.alist_tvbox.service.CatT4BridgeService;
 import cn.har01d.alist_tvbox.service.SettingService;
 import cn.har01d.alist_tvbox.service.SubscriptionService;
 import cn.har01d.alist_tvbox.service.TvBoxService;
@@ -34,15 +35,18 @@ public class TvBoxController {
     private final SubscriptionService subscriptionService;
     private final DeviceRepository deviceRepository;
     private final SettingService settingService;
+    private final CatT4BridgeService catT4BridgeService;
 
     public TvBoxController(TvBoxService tvBoxService,
                            SubscriptionService subscriptionService,
                            DeviceRepository deviceRepository,
-                           SettingService settingService) {
+                           SettingService settingService,
+                           CatT4BridgeService catT4BridgeService) {
         this.tvBoxService = tvBoxService;
         this.subscriptionService = subscriptionService;
         this.deviceRepository = deviceRepository;
         this.settingService = settingService;
+        this.catT4BridgeService = catT4BridgeService;
     }
 
     @GetMapping("/vod1")
@@ -193,6 +197,11 @@ public class TvBoxController {
     @GetMapping("/node/{token}/{file}")
     public String node(@PathVariable String token, @PathVariable String file) throws IOException {
         subscriptionService.checkToken(token);
+        // 猫影视 T4 桥:custom/spiders.json 合并视图与 custom/t4_*.js 按需渲染(命中返回,否则常规分发)
+        String bridged = catT4BridgeService.serve(token, file);
+        if (bridged != null) {
+            return bridged;
+        }
         return subscriptionService.node(file);
     }
 
@@ -208,6 +217,10 @@ public class TvBoxController {
             throw new NotFoundException();
         }
         String file = URLDecoder.decode(uri.substring(slash + 1), StandardCharsets.UTF_8);
+        String bridged = catT4BridgeService.serve(token, file);
+        if (bridged != null) {
+            return bridged;
+        }
         return subscriptionService.node(file);
     }
 

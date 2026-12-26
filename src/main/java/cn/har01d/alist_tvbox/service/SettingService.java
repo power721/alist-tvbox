@@ -125,6 +125,8 @@ public class SettingService {
         // 详情增强默认关(显式 "true" 开);优先级坏值回落 douban
         appProperties.setT4DetailEnhance(settingRepository.findById(Constants.T4_DETAIL_ENHANCE).map(Setting::getValue).orElse("").equals("true"));
         appProperties.setT4EnhancePriority("tmdb".equals(settingRepository.findById(Constants.T4_ENHANCE_PRIORITY).map(Setting::getValue).orElse("")) ? "tmdb" : "douban");
+        // 猫影视 T4 桥默认开(仅显式 "false" 关闭)
+        appProperties.setCatT4Enabled(!settingRepository.findById(Constants.CAT_T4_ENABLED).map(Setting::getValue).orElse("").equals("false"));
         appProperties.setSearchable(!settingRepository.findById("bilibili_searchable").map(Setting::getValue).orElse("").equals("false"));
         appProperties.setTgSearch(settingRepository.findById("tg_search").map(Setting::getValue).orElse(""));
         appProperties.setTgSearchApiKey(settingRepository.findById("tg_search_api_key").map(Setting::getValue).orElse(""));
@@ -557,6 +559,9 @@ public class SettingService {
         if (Constants.T4_ENHANCE_PRIORITY.equals(setting.getName())) {
             setting.setValue("tmdb".equals(setting.getValue()) ? "tmdb" : "douban");
             appProperties.setT4EnhancePriority(setting.getValue());
+        }
+        if (Constants.CAT_T4_ENABLED.equals(setting.getName())) {
+            appProperties.setCatT4Enabled(!"false".equals(setting.getValue()));
         }
         if ("replace_ali_token".equals(setting.getName())) {
             appProperties.setReplaceAliToken("true".equals(setting.getValue()));

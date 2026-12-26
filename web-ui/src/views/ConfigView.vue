@@ -98,6 +98,16 @@
               />
               <span class="hint">跨平台壳子(无 jar 加载能力)的纯 HTTP 接入路,关闭后 /t4 全部 404。</span>
             </el-form-item>
+            <el-form-item label="猫影视接入">
+              <el-switch
+                v-model="catT4Enabled"
+                inline-prompt
+                active-text="开启"
+                inactive-text="关闭"
+                @change="updateCatT4Enabled"
+              />
+              <span class="hint">T4 站点(插件源/YouTube)自动并入猫影视 node 配置接口站点列表,猫影视 App 内刷新配置即见。</span>
+            </el-form-item>
             <el-form-item label="播放代理">
               <el-radio-group v-model="t4ProxyMode" @change="updateT4ProxyMode">
                 <el-radio label="all">智能代理</el-radio>
@@ -602,6 +612,7 @@ const atvPass = ref('')
 const apiKey = ref('')
 const {toClipboard} = clipBorad()
 const t4Enabled = ref(true)
+const catT4Enabled = ref(true)
 const t4ProxyMode = ref('all')
 const t4StandaloneOnly = ref(false)
 const t4DetailEnhance = ref(false)
@@ -747,6 +758,12 @@ const resetApiKey = () => {
 
 const updateT4Enabled = () => {
   axios.post('/api/settings', {name: 't4_enabled', value: t4Enabled.value}).then(() => {
+    ElMessage.success('更新成功')
+  })
+}
+
+const updateCatT4Enabled = () => {
+  axios.post('/api/settings', {name: 'cat_t4_enabled', value: catT4Enabled.value}).then(() => {
     ElMessage.success('更新成功')
   })
 }
@@ -1024,6 +1041,7 @@ onMounted(() => {
     atvPass.value = data.atv_password
     apiKey.value = data.api_key
     t4Enabled.value = data.t4_enabled !== 'false'
+    catT4Enabled.value = data.cat_t4_enabled !== 'false'
     t4ProxyMode.value = data.t4_proxy_mode === 'direct' ? 'direct' : 'all'
     t4StandaloneOnly.value = data.t4_standalone_only === 'true'
     t4DetailEnhance.value = data.t4_detail_enhance === 'true'

@@ -867,6 +867,34 @@ public class SubscriptionService {
         return config;
     }
 
+    /**
+     * 猫影视 node 接口的 T4 桥(CatT4BridgeService):当前 vod token 口径的 T4 站点表(type 4 生成态)。
+     * 与 standaloneT4 同构(空上游自配置 + applyT4),差异仅 token 不经 resolveT4Token——/node 路径上
+     * 的本来就是 vod token;安全 Token(凭证形态)归一为用户 vod token,与 subscriptionT4 同口径。
+     * 硬边界:T4 关闭或仅独立地址开启时返回空表(per-token URL /t4/{vodtoken}/... 会被 404,生成即死链)。
+     */
+    public List<Map<String, Object>> t4SitesForCat(String rawToken, boolean pluginRuntime) {
+        if (!appProperties.isT4Enabled() || appProperties.isT4StandaloneOnly()) {
+            return List.of();
+        }
+        String token = rawToken;
+        var credentialUser = userService.findUserByCredentialToken(token);
+        if (credentialUser != null) {
+            token = UserService.userVodToken(credentialUser.getUsername());
+        }
+        Map<String, Object> config = subscription(token, "", "", "", "", "");
+        applyT4(token, config, pluginRuntime);
+        return config.get("sites") instanceof List<?> sites ? asSiteMaps(sites) : List.of();
+    }
+
+    @SuppressWarnings("unchecked")
+    private List<Map<String, Object>> asSiteMaps(List<?> sites) {
+        return sites.stream()
+                .filter(Map.class::isInstance)
+                .map(s -> (Map<String, Object>) s)
+                .toList();
+    }
+
     /** T4 可适配的内置站点(= spring.jar 内纯管道 spider,业务全在本服务端控制器)。 */
     public static final Set<String> T4_SITE_KEYS = Set.of(
             "csp_AList", "csp_XiaoYa", "csp_PianDan", "csp_Media", "csp_BiliBili", "csp_YouTube",

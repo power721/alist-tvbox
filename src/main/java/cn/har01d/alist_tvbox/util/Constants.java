@@ -79,6 +79,9 @@ public final class Constants {
     public static final String T4_STANDALONE_ONLY = "t4_standalone_only";
     /** T4 第三方插件源详情增强总开关(默认关):detail 响应经豆瓣/TMDB 元数据增强(海报/简介/演职员+选集名清洗)。 */
     public static final String T4_DETAIL_ENHANCE = "t4_detail_enhance";
+    /** 猫影视 node 接口的 T4 桥总开关(默认开):开启后 T4 站点(插件源/YouTube)自动并入
+     *  /node 猫影视配置的 custom/spiders.json 清单,猫影视 App 刷新配置即见。 */
+    public static final String CAT_T4_ENABLED = "cat_t4_enabled";
     /** 详情增强数据源优先级:douban=豆瓣优先(默认,本地库零网络)/tmdb=TMDB 优先;首选 miss 自动回退另一源。 */
     public static final String T4_ENHANCE_PRIORITY = "t4_enhance_priority";
     public static final String TACIT_0924_ID = "tacit0924_id";

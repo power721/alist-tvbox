@@ -297,6 +297,19 @@ public class CatPackageService {
         return objectMapper.createArrayNode();
     }
 
+    /** 磁盘自定义清单(上传通道维护),缺失返回空数组。供 T4 桥合并视图(CatT4BridgeService)。 */
+    public ArrayNode readCustomManifest() {
+        return readManifest();
+    }
+
+    /** 磁盘上是否存在指定 cat 文件(web/data 两位置任一)。供 T4 桥判定用户文件优先。 */
+    public boolean fileExists(String path) {
+        if (!isSafePath(path)) {
+            return false;
+        }
+        return Files.exists(webRoot().resolve(path)) || Files.exists(dataRoot().resolve(path));
+    }
+
     private void writeManifest(ArrayNode manifest) throws IOException {
         byte[] bytes = objectMapper.writerWithDefaultPrettyPrinter().writeValueAsBytes(manifest);
         write(webRoot().resolve(CUSTOM_MANIFEST), bytes);

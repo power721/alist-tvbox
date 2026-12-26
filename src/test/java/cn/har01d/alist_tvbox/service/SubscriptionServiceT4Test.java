@@ -312,6 +312,58 @@ class SubscriptionServiceT4Test {
     }
 
     @Test
+    void t4SitesForCatReturnsType4SitesForVodToken() {
+        // 猫影视 T4 桥入口:与 standaloneT4 同构(空上游自配置 + applyT4),token 不经 resolveT4Token
+        List<SubscriptionSourceService.SubscriptionSourceRef> sources = List.of(
+                new SubscriptionSourceService.SubscriptionSourceRef("builtin-csp_AList", true, "csp_AList", "网盘", null),
+                new SubscriptionSourceService.SubscriptionSourceRef("builtin-csp_YouTube", true, "csp_YouTube", "YouTube", null));
+        SubscriptionService service = newService("{}", sources, mock(UserService.class));
+
+        List<Map<String, Object>> sites = service.t4SitesForCat("", false);
+
+        assertEquals(2, sites.size());
+        Map<String, Object> alist = sites.stream().filter(s -> "csp_AList".equals(s.get("key"))).findFirst().orElseThrow();
+        assertEquals(4, alist.get("type"));
+        assertEquals("http://atv.example/t4/-/v/AList", alist.get("api"));
+        assertTrue(sites.stream().anyMatch(s -> "csp_YouTube".equals(s.get("key"))
+                && "http://atv.example/t4/-/v/YouTube".equals(s.get("api"))));
+    }
+
+    @Test
+    void t4SitesForCatEmptyWhenStandaloneOnly() {
+        // 仅独立地址:per-token URL /t4/{vodtoken}/v/... 会被 404,生成即死链,硬边界优先
+        SubscriptionService service = newService("{}", List.of(), mock(UserService.class));
+        appProperties.setT4StandaloneOnly(true);
+        assertTrue(service.t4SitesForCat("", true).isEmpty());
+    }
+
+    @Test
+    void t4SitesForCatEmptyWhenT4Disabled() {
+        SubscriptionService service = newService("{}", List.of(), mock(UserService.class));
+        appProperties.setT4Enabled(false);
+        assertTrue(service.t4SitesForCat("", true).isEmpty());
+    }
+
+    @Test
+    void t4SitesForCatNormalizesCredentialToken() {
+        // 安全 Token 归一为用户 vod token(与 subscriptionT4 同口径),api 嵌 u-token 凭证形态
+        UserService userService = mock(UserService.class);
+        cn.har01d.alist_tvbox.entity.User user = new cn.har01d.alist_tvbox.entity.User();
+        user.setId(7);
+        user.setUsername("alice");
+        when(userService.findUserByCredentialToken("safetok")).thenReturn(user);
+        when(userService.findByUserVodToken("u-alice")).thenReturn(user);
+        when(userService.vodSecretOf(user)).thenReturn("s3cret");
+        List<SubscriptionSourceService.SubscriptionSourceRef> sources = List.of(
+                new SubscriptionSourceService.SubscriptionSourceRef("builtin-csp_AList", true, "csp_AList", "网盘", null));
+        SubscriptionService service = newService("{}", sources, userService);
+
+        List<Map<String, Object>> sites = service.t4SitesForCat("safetok", false);
+
+        assertTrue(sites.stream().anyMatch(s -> "http://atv.example/t4/u-alice-s3cret/v/AList".equals(s.get("api"))));
+    }
+
+    @Test
     void resolveT4TokenMapsDedicatedTokenToBackingVodToken() {
         SubscriptionService service = newService("{}", List.of(), mock(UserService.class));
         ReflectionTestUtils.setField(service, "t4Token", "t4abcd12");

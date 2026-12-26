@@ -63,6 +63,9 @@ public class AppProperties {
     private boolean t4StandaloneOnly;
     // T4 第三方插件源详情增强(Setting 键 t4_detail_enhance,默认关):detail 响应套豆瓣/TMDB 元数据
     private boolean t4DetailEnhance;
+    // 猫影视 node 接口的 T4 桥(Setting 键 cat_t4_enabled,默认开):T4 站点(插件源/YouTube)自动并入
+    // /node 猫影视配置的 custom/spiders.json 清单(动态生成 OpenCAT 适配器,响应透传)
+    private boolean catT4Enabled = true;
     // 详情增强数据源优先级(Setting 键 t4_enhance_priority):douban=豆瓣优先(默认,本地库零网络)/
     // tmdb=TMDB 优先;首选 miss 自动回退另一源,命中方全套字段不混拼
     private String t4EnhancePriority = "douban";
