@@ -635,9 +635,12 @@ public class SubscriptionService {
             var cached = indexJsCache.get();
             long mtime = Files.getLastModifiedTime(Utils.getWebPath("cat", "index.js")).toMillis();
             String host = readHostAddress();
-            if (cached == null || cached.mtime != mtime || !cached.host.equals(host)) {
+            // 注入内容含 per-token 成分(ATV_TOKEN/端点 path secret/B站会话键),缓存键必须含 token,
+            // 否则第二个用户拿到第一个用户烤好 token 的注入产物
+            String token = getCurrentOrFirstToken();
+            if (cached == null || cached.mtime != mtime || !cached.host.equals(host) || !cached.token.equals(token)) {
                 String replaced = replaceLegacyConfig(Files.readString(Utils.getWebPath("cat", "index.js")));
-                cached = new IndexJsCache(mtime, host, replaced, Utils.md5(replaced));
+                cached = new IndexJsCache(mtime, host, token, replaced, Utils.md5(replaced));
                 indexJsCache.set(cached);
             }
             return "index.js".equals(file) ? cached.content : cached.md5;
@@ -645,7 +648,7 @@ public class SubscriptionService {
         return Files.readString(Utils.getWebPath("cat", file));
     }
 
-    private record IndexJsCache(long mtime, String host, String content, String md5) {
+    private record IndexJsCache(long mtime, String host, String token, String content, String md5) {
     }
 
     private final java.util.concurrent.atomic.AtomicReference<IndexJsCache> indexJsCache = new java.util.concurrent.atomic.AtomicReference<>();
@@ -685,9 +688,12 @@ public class SubscriptionService {
         }
         json = json.replace("VOD_URL", readHostAddress("/vod" + secret));
         json = json.replace("VOD1_URL", readHostAddress("/vod1" + secret));
-        // B站 api URL 烤入一次性设备标识:token 是共享的(亲友同链),翻页会话按"下载配置的设备"隔离;
-        // query 参数形态 —— 个别客户端若拼接丢参,只是回落共享桶(软失败),协议无破坏
-        String biliDeviceKey = UUID.randomUUID().toString().replace("-", "").substring(0, 8);
+        // B站 api URL 烤入设备标识:token 是共享的(亲友同链),翻页会话按客户端隔离;
+        // query 参数形态 —— 个别客户端若拼接丢参,只是回落共享桶(软失败),协议无破坏。
+        // 键必须 token 级稳定派生而非每次请求随机:index.config.js 的注入内容含此键,
+        // 随机键会令其 md5 逐请求变化,原版 App 这类 md5 驱动的配置更新器永远无法收敛
+        // (反复重拉 config、引擎不启动、站点全空,2026-12-26 原版实测)。
+        String biliDeviceKey = Utils.md5("bili-client-" + getCurrentOrFirstToken()).substring(0, 8);
         json = json.replace("BILIBILI_URL", readHostAddress("/bilibili" + secret) + "?client=" + biliDeviceKey);
         json = json.replace("YOUTUBE_URL", readHostAddress("/youtube" + secret));
         json = json.replace("EMBY_URL", readHostAddress("/emby" + secret));
