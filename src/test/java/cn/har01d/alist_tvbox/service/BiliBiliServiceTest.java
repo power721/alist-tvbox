@@ -330,6 +330,55 @@ class BiliBiliServiceTest {
     }
 
     @Test
+    void getPlayUrlAttachesPreviewThumbsFromVideoshot() throws Exception {
+        // /x/player/videoshot(B站进度条悬停雪碧图)→ gui 播放响应带 preview_thumbs:
+        // 协议相对地址补全 https,index[0] 是"无"哨兵不进时间表,num 截到帧时间表长度
+        stubPlayUrl();
+        BiliBiliV2InfoResponse playerResponse = new BiliBiliV2InfoResponse();
+        playerResponse.setData(playerInfoWithChapters());
+        when(restTemplate.exchange(startsWith("https://api.bilibili.com/x/player/wbi/v2"), eq(HttpMethod.GET), any(), eq(BiliBiliV2InfoResponse.class)))
+                .thenReturn(ResponseEntity.ok(playerResponse));
+        when(restTemplate.exchange(startsWith("https://api.bilibili.com/x/player/videoshot"), eq(HttpMethod.GET), any(), eq(com.fasterxml.jackson.databind.JsonNode.class)))
+                .thenReturn(ResponseEntity.ok(new ObjectMapper().readTree(
+                        "{\"code\":0,\"data\":{\"img_x_len\":10,\"img_y_len\":10,\"img_x_size\":160,\"img_y_size\":90,"
+                                + "\"image\":[\"//i0.hdslb.com/bfs/videoshot/40168587741.jpg\"],"
+                                + "\"index\":[0,0,5,11,17]}}")));
+
+        Map<String, Object> result = service.getPlayUrl("116958703918865-40168587741", true, "gui");
+
+        Map<String, Object> preview = (Map<String, Object>) result.get("preview_thumbs");
+        org.junit.jupiter.api.Assertions.assertNotNull(preview);
+        assertEquals(List.of("https://i0.hdslb.com/bfs/videoshot/40168587741.jpg"), preview.get("urls"));
+        assertEquals(10, preview.get("cols"));
+        assertEquals(10, preview.get("rows"));
+        assertEquals(160, preview.get("w"));
+        assertEquals(90, preview.get("h"));
+        assertEquals(List.of(0, 5, 11, 17), preview.get("times"));
+        assertEquals(4, preview.get("num"));
+    }
+
+    @Test
+    void getPlayUrlSkipsPreviewThumbsWhenVideoshotEmptyOrFails() throws Exception {
+        // 10008"缩略图不存在"/非 0 code/异常 → 不带 preview_thumbs,播放不受影响
+        stubPlayUrl();
+        BiliBiliV2InfoResponse playerResponse = new BiliBiliV2InfoResponse();
+        playerResponse.setData(playerInfoWithChapters());
+        when(restTemplate.exchange(startsWith("https://api.bilibili.com/x/player/wbi/v2"), eq(HttpMethod.GET), any(), eq(BiliBiliV2InfoResponse.class)))
+                .thenReturn(ResponseEntity.ok(playerResponse));
+        when(restTemplate.exchange(startsWith("https://api.bilibili.com/x/player/videoshot"), eq(HttpMethod.GET), any(), eq(com.fasterxml.jackson.databind.JsonNode.class)))
+                .thenReturn(ResponseEntity.ok(new ObjectMapper().readTree(
+                                "{\"code\":10008,\"message\":\"稿件的缩略图不存在\",\"data\":null}")),
+                        ResponseEntity.ok(new ObjectMapper().readTree(
+                                "{\"code\":0,\"data\":{\"image\":[],\"index\":[0]}}")));
+
+        Map<String, Object> first = service.getPlayUrl("116958703918865-40168587741", true, "gui");
+        Map<String, Object> second = service.getPlayUrl("116958703918865-40168587741", true, "gui");
+
+        assertFalse(first.containsKey("preview_thumbs"));
+        assertFalse(second.containsKey("preview_thumbs"));
+    }
+
+    @Test
     void getPlayUrlSendsRefererOnUgcPlayUrlRequest() throws Exception {
         // #1075 回归:主请求缺 Referer 时 B站高概率回 code=0+data 只含 v_voucher 的软拦截
         stubPlayUrl();

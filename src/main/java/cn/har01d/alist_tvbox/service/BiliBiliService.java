@@ -160,6 +160,7 @@ public class BiliBiliService {
     private static final String PLAY_API_NOT_DASH = "https://api.bilibili.com/x/player/wbi/playurl";
     private static final String PLAY_API2 = "https://api.bilibili.com/pgc/player/web/v2/playurl?avid=%s&cid=%s&qn=127&fnver=0&fnval=4048&fourk=1";
     private static final String PLAYER2 = "https://api.bilibili.com/x/player/wbi/v2";
+    private static final String VIDEOSHOT_API = "https://api.bilibili.com/x/player/videoshot?aid=%s&cid=%s&index=1";
     private static final String TOKEN_API = "https://api.bilibili.com/x/player/playurl/token?%said=%d&cid=%d";
     private static final String POPULAR_API = "https://api.bilibili.com/x/web-interface/popular?ps=30&pn=";
     private static final String SEARCH_API = "https://api.bilibili.com/x/web-interface/wbi/search/type?search_type=%s&page_size=50&keyword=%s&order=%s&duration=%s&page=%d&tids=0";
@@ -2428,6 +2429,12 @@ public class BiliBiliService {
             aid = String.valueOf(info.getAid());
             cid = String.valueOf(info.getCid());
         }
+        // 悬停预览雪碧图(/x/player/videoshot)与 playurl 解析并发拉取,不增起播延迟;
+        // 与 actions 同属 gui 设备端增强,失败/无数据静默无预览,不影响播放
+        java.util.concurrent.CompletableFuture<Map<String, Object>> previewFuture =
+                "gui".equals(client)
+                        ? java.util.concurrent.CompletableFuture.supplyAsync(() -> getPreviewThumbs(aid, cid))
+                        : null;
         HttpEntity<Void> entity;
 
         if (epId != null) {
@@ -2525,6 +2532,10 @@ public class BiliBiliService {
             java.util.concurrent.CompletableFuture<List<Map<String, Object>>> actionsFuture =
                     java.util.concurrent.CompletableFuture.supplyAsync(() -> getActions(aid));
             result.put("actions", actionsFuture.join());
+            Map<String, Object> previewThumbs = previewFuture == null ? null : previewFuture.join();
+            if (previewThumbs != null) {
+                result.put("preview_thumbs", previewThumbs);
+            }
         }
 
         if (appProperties.isHeartbeat()) {
@@ -2695,6 +2706,56 @@ public class BiliBiliService {
         }
         log.debug("subtitles: {}", list);
         return list;
+    }
+
+    /** /x/player/videoshot:B站进度条悬停预览雪碧图(每张 cols×rows 帧,帧起始秒在 index[1:])。
+     *  归一化成 atv-player 的 preview_thumbs 声明;无数据/失败返回 null,悬停回退纯文字提示。 */
+    private Map<String, Object> getPreviewThumbs(String aid, String cid) {
+        try {
+            JsonNode node = getJsonNode(String.format(VIDEOSHOT_API, aid, cid));
+            if (node == null || node.path("code").asInt(-1) != 0) {
+                return null;
+            }
+            JsonNode data = node.path("data");
+            JsonNode images = data.path("image");
+            int cols = data.path("img_x_len").asInt(0);
+            int rows = data.path("img_y_len").asInt(0);
+            int width = data.path("img_x_size").asInt(0);
+            int height = data.path("img_y_size").asInt(0);
+            JsonNode index = data.path("index");
+            if (!images.isArray() || images.isEmpty() || cols <= 0 || rows <= 0
+                    || width <= 0 || height <= 0 || !index.isArray() || index.size() < 2) {
+                return null;
+            }
+            List<String> urls = new ArrayList<>();
+            for (JsonNode image : images) {
+                String url = image.asText("");
+                if (!url.isEmpty()) {
+                    // B站下发协议相对地址(//i0.hdslb.com/...),补全协议
+                    urls.add(url.startsWith("//") ? "https:" + url : url);
+                }
+            }
+            if (urls.isEmpty()) {
+                return null;
+            }
+            // index[0] 恒 0 = "无"哨兵,帧时间表在 index[1:](首帧 0 秒)
+            List<Integer> times = new ArrayList<>();
+            for (int i = 1; i < index.size(); i++) {
+                times.add(index.get(i).asInt(0));
+            }
+            Map<String, Object> result = new HashMap<>();
+            result.put("urls", urls);
+            result.put("cols", cols);
+            result.put("rows", rows);
+            result.put("w", width);
+            result.put("h", height);
+            result.put("times", times);
+            result.put("num", Math.min(times.size(), urls.size() * cols * rows));
+            return result;
+        } catch (Exception e) {
+            log.debug("videoshot failed: aid={} cid={} {}", aid, cid, e.getMessage());
+            return null;
+        }
     }
 
     /** B站分段章节(view_points)→ {from,to,title};章节随 cid 不可变,播放时直出。 */
