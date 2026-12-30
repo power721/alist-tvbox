@@ -7,6 +7,7 @@ import cn.har01d.alist_tvbox.entity.Setting;
 import cn.har01d.alist_tvbox.entity.SettingRepository;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import lombok.extern.slf4j.Slf4j;
 import okhttp3.Dns;
 import okhttp3.FormBody;
@@ -43,22 +44,30 @@ import java.util.regex.Pattern;
  * <p>反爬两道:①PoW 工作量证明——响应出现挑战特征(JSON code=419/"浏览器安全验证"/
  * pow.worker 等,注意页面含 {@code _obj.} 即为正常数据页不算挑战)时,取 {@code /res/pow}
  * 的 {N,x,t} 算 {@code y = x^(2^t) mod N}(BigInteger.modPow,2026-09-20 起 t 随机 20-40 万、
- * 2048-bit 模数,单次求解亚秒级)提交换 {@code browser_verified};另有<b>请求头闸门</b>:
- * 带 Accept-Language(任何值)PoW 收账后仍会被重新挑战、永不放行(2026-09-21 实测 100% 复现),
- * 请求族仅 UA/Accept/Referer/Cookie,勿加回;
- * ②登录态——响应含 nologin/未登录 时用账号密码重登。<b>凭证必须用户自配</b>
+ * 2048-bit 模数,单次求解亚秒级)提交换 {@code browser_verified};站方前端 powSolve 要求
+ * 「取挑战→提交」至少间隔 1 秒(算得快会补 sleep),跟随补足;挑战带 challenge_id 时随
+ * 表单提交。另有<b>请求头闸门</b>:带 Accept-Language(任何值)PoW 收账后仍会被重新挑战、
+ * 永不放行(2026-09-21 实测 100% 复现),请求族仅 UA/Accept/Referer/Cookie,勿加回;
+ * ②登录态——响应含 nologin/未登录 时用账号密码重登;<b>登录态只认 app_auth Cookie</b>
+ * (browser_verified/PHPSESSID 匿名会话也有,不代表已登录),重登失败=各镜像同一后端,
+ * 直接终止本轮不再换镜像/打发布页。<b>凭证必须用户自配</b>
  * (Setting {@code guanying_username}/{@code guanying_password} 或直接 {@code guanying_cookie},
  * 站点列表 {@code guanying_host} 可覆盖,逗号/竖线/换行分隔),未配置时本源静默关闭。
  * 登录取得的会话 Cookie(登录表单 cookietime=10506240,约 121 天)剔 PoW 短时效项后
  * 落库 Setting {@code guanying_session}(账号密码形态专属,Cookie 形态由用户配置自管),
  * 重启播种回内存免重登,被站点判 nologin 且重登失败才清除 —— 失效前不重复登录。
  *
- * <p>搜索:HTML 页内嵌 {@code _obj.search={l:{i,title,d,year,info}}} 列表,空则回退
- * {@code /res/search_suggest} JSON;盘链取 {@code /res/downurl/{type}/{rid}} 的
- * {@code panlist.url/name/p} 平行数组,结构化提取码折 {@code ?password=};同一响应的
- * {@code downlist.list.{m,t}} 是磁力种子(btih 哈希+名称平行数组),一并产出 magnet 条目
- * (type=magnet,种子名折进 {@code dn=}),供追剧磁力兜底在 fillPool 的 NON_PAN 收割 ——
- * 与网盘链接同响应零额外请求,兜底未开时由定向集闸门统一剔除。
+ * <p>搜索:{@code /res/search} JSON 接口(25 条/页真分页,inlist 与页面 _obj.search.l
+ * 同形)优先,接口不可用时退 HTML 页内嵌 {@code _obj.search={l:{i,title,d,year,info}}}
+ * (括号平衡提取,嵌套结构/页面末尾赋值段不截断),再空回退 {@code /res/search_suggest};
+ * 盘链按 tab 分片拉取({@code /res/downurl/{type}/{rid}?tab=pan} 给 {@code panlist.url/name/p}、
+ * {@code ?tab=bt} 给磁力,2026-12-29 起不带 tab 恒回 0,任一分片失败不影响另一个,
+ * 都取不到从两响应兜捞旧形态):分享链接下发前清洗(#尾巴/空格后「提取码」文本/默认端口
+ * :443 一律截剥,非 ASCII 全角括号百分号编码——宿主分享链正则不认这些脏形态),结构化
+ * 提取码只认 3~12 位纯字母数字、占位与 emoji 丢弃(2026-12-30 确认这些分享实际无提取码),
+ * 折 {@code ?pwd=};bt 分片 {@code downlist.list.{m,t,s}} 是磁力种子(btih 哈希+名称+体积
+ * 平行数组),一并产出 magnet 条目(type=magnet,种子名折进 {@code dn=},体积折进 content),
+ * 供追剧磁力兜底在 fillPool 的 NON_PAN 收割 —— 兜底未开时由定向集闸门统一剔除。
  */
 @Slf4j
 @Service
@@ -73,10 +82,12 @@ public class GuanYingSearchService {
     /** www 形态才是服务域名(裸域所有路径都 302 到 www,救不了);www A 记录 TTL≈1s 轮换反封锁,
      * 任一时刻常有镜像解析到 0.0.0.0 下线中,解析层 resolveAliveRecords 剔死记录。
      * 清单以官方地址发布页(挂了.com)check.js 的 urlData 为准(2026-09-20:楚门的世界/
-     * 泰坦尼克号/阿甘正传已退役,新增 ASCII 域 hgeme.com),域名再轮换由 discoverHosts 自愈。 */
+     * 泰坦尼克号/阿甘正传已退役,新增 ASCII 域 hgeme.com;2026-12-30 清单扩到 8,新增
+     * hgeme.net/hgeme.org),域名再轮换由 discoverHosts 自愈。 */
     private static final List<String> DEFAULT_HOSTS = List.of(
             "https://www.教父.com", "https://www.星际穿越.com", "https://www.盗梦空间.com",
-            "https://www.黑客帝国.com", "https://www.肖申克的救赎.com", "https://www.hgeme.com");
+            "https://www.黑客帝国.com", "https://www.肖申克的救赎.com", "https://www.hgeme.com",
+            "https://www.hgeme.net", "https://www.hgeme.org");
     /** 官方地址发布页:check.js 是静态资源不过 auth,内嵌 urlData 最新镜像清单。 */
     private static final String PUBLISH_HOST = SiteSearchSupport.normalizeHost("https://www.挂了.com", "");
     private static final Pattern CHECK_JS_URLS = Pattern.compile("url:\\s*'(https?://[^']+)'");
@@ -99,8 +110,11 @@ public class GuanYingSearchService {
     private static final long LOGIN_COOLDOWN_MS = 5 * 60_000L;
     /** PoW 会话 Cookie(有它们不算登录态) */
     private static final Set<String> TRANSIENT_COOKIES = Set.of("browser_pow", "browser_verified");
+    /** 登录态只认 app_auth(browser_verified/PHPSESSID 匿名会话也有,不代表已登录,py AUTH_COOKIE)。 */
+    private static final String AUTH_COOKIE = "app_auth";
     private static final long MAX_POW_ROUNDS = 2_000_000L;
-    private static final Pattern SEARCH_OBJ = Pattern.compile("_obj\\.search=(\\{.*?\\});\\s*_obj\\.");
+    /** 站方前端 powSolve 要求「取挑战→提交」至少间隔 1 秒(算得快会补 sleep),跟随以免被拒。 */
+    private static final long POW_MIN_ELAPSED_MS = 1_000L;
     private static final Pattern CODE_419 = Pattern.compile("\"code\"\\s*:\\s*419");
 
     private final SettingRepository settingRepository;
@@ -133,6 +147,13 @@ public class GuanYingSearchService {
     /** 登录单轮尝试的三态:成功 / 站点明确拒绝(换镜像也不会变)/ 全镜像不可达。 */
     private enum LoginOutcome { SUCCESS, REJECTED, UNREACHABLE }
 
+    /** 站方回「未登录」且重登不了:各镜像同一后端,换镜像/打发布页都没有意义(py _AuthRequired)。 */
+    private static final class AuthRequiredException extends RuntimeException {
+        private AuthRequiredException() {
+            super("观影登录态失效且重登失败", null, false, false);
+        }
+    }
+
     record Item(String dtype, String rid, String title, String remarks) {
     }
 
@@ -152,11 +173,23 @@ public class GuanYingSearchService {
             if (!ensureAuth(config)) {
                 return List.of();
             }
-            Map<String, String> searchParams = new LinkedHashMap<>();
-            searchParams.put("q", keyword.trim());
-            searchParams.put("type", "");
-            searchParams.put("mode", "1");
-            List<Item> items = parseSearch(requestText(config, "/search", searchParams));
+            // 站方搜索是真分页接口(/res/search JSON,25 条/页);接口不可用时退页面内嵌的
+            // _obj.search,再空退联想接口(别名/英文名,单页)
+            Map<String, String> jsonParams = new LinkedHashMap<>();
+            jsonParams.put("q", keyword.trim());
+            jsonParams.put("page", "1");
+            JsonNode payload = requestJson(config, "/res/search", jsonParams);
+            List<Item> items;
+            if (payload.path("page").isObject()) {
+                items = buildItems(payload.path("inlist"));
+            } else {
+                Map<String, String> searchParams = new LinkedHashMap<>();
+                searchParams.put("q", keyword.trim());
+                searchParams.put("type", "");
+                searchParams.put("mode", "1");
+                searchParams.put("page", "1");
+                items = parseSearch(requestText(config, "/search", searchParams));
+            }
             if (items.isEmpty()) {
                 items = parseSearchSuggest(requestJson(config, "/res/search_suggest", Map.of("q", keyword.trim())));
             }
@@ -168,14 +201,14 @@ public class GuanYingSearchService {
                 if (details >= MAX_DETAIL_ITEMS) {
                     break;
                 }
-                JsonNode detail = requestJson(config, "/res/downurl/" + item.dtype() + "/" + item.rid(), null);
+                JsonNode detail = fetchDetailResources(config, item.dtype(), item.rid());
                 details++;
                 JsonNode pan = detail.path("panlist");
                 JsonNode urls = pan.path("url");
                 JsonNode names = pan.path("name");
                 JsonNode passwords = pan.path("p");
                 for (int i = 0; i < urls.size(); i++) {
-                    String url = appendPassword(urls.get(i).asText("").trim(), passwords.path(i).asText("").trim());
+                    String url = appendPassword(cleanShareUrl(urls.get(i).asText("")), passwords.path(i).asText(""));
                     if (StringUtils.isBlank(url)) {
                         continue;
                     }
@@ -214,15 +247,20 @@ public class GuanYingSearchService {
     // ---------- 请求管线:多镜像 failover + PoW/登录自动恢复 ----------
 
     private Resp requestResponse(Config config, String path, Map<String, String> params) {
-        Resp resp = tryHosts(orderedHosts(config), config, path, params);
-        if (resp == null) {
-            // 已知镜像全失败:域名可能又轮换/退役了,从发布页自发现最新清单再试一轮
-            List<String> fresh = freshDiscoveredHosts(config);
-            if (!fresh.isEmpty()) {
-                resp = tryHosts(fresh, config, path, params);
+        try {
+            Resp resp = tryHosts(orderedHosts(config), config, path, params);
+            if (resp == null) {
+                // 已知镜像全失败:域名可能又轮换/退役了,从发布页自发现最新清单再试一轮
+                List<String> fresh = freshDiscoveredHosts(config);
+                if (!fresh.isEmpty()) {
+                    resp = tryHosts(fresh, config, path, params);
+                }
             }
+            return resp;
+        } catch (AuthRequiredException e) {
+            // 站方判 nologin 且重登失败:各镜像同一后端,换镜像/打发布页都没有意义
+            return null;
         }
-        return resp;
     }
 
     /** PoW 风控熔断是否生效。 */
@@ -270,7 +308,8 @@ public class GuanYingSearchService {
                         authRetried = true;
                         continue;
                     }
-                    return null;
+                    // 各镜像同一后端,登录态失效换镜像无意义,也不该再去打发布页
+                    throw new AuthRequiredException();
                 }
                 if (resp.code() >= 500 || body.isEmpty()) {
                     break;
@@ -360,6 +399,36 @@ public class GuanYingSearchService {
         }
     }
 
+    /**
+     * 资源接口按 tab 分片拉取并合并成旧形状 {panlist, downlist}(py _fetch_detail_resources)。
+     * 2026-12-29 起 /res/downurl/{dir}/{id} 不带 tab 恒回 0;站方改为 ?tab=pan →
+     * {code,panlist{url,name,p,...}} / ?tab=bt → {code,downlist{list{m,t,s}}}:两个分片
+     * 任一失败不影响另一个,都取不到再从两个响应里兜捞 panlist/downlist(站方忽略 tab 的旧形态)。
+     */
+    private JsonNode fetchDetailResources(Config config, String dtype, String rid) {
+        String base = "/res/downurl/" + dtype + "/" + rid;
+        JsonNode pan = requestJson(config, base + "?tab=pan", null);
+        JsonNode bt = requestJson(config, base + "?tab=bt", null);
+        ObjectNode detail = objectMapper.createObjectNode();
+        if (pan.path("panlist").isObject()) {
+            detail.set("panlist", pan.path("panlist"));
+        }
+        if (bt.path("downlist").isObject()) {
+            detail.set("downlist", bt.path("downlist"));
+        }
+        if (detail.size() == 0) {
+            for (JsonNode payload : List.of(pan, bt)) {
+                if (payload.path("panlist").isObject()) {
+                    detail.set("panlist", payload.path("panlist"));
+                }
+                if (payload.path("downlist").isObject()) {
+                    detail.set("downlist", payload.path("downlist"));
+                }
+            }
+        }
+        return detail;
+    }
+
     private Request buildGet(String host, String path, Map<String, String> params) {
         StringBuilder url = new StringBuilder(host).append('/').append(StringUtils.stripStart(path, "/"));
         if (params != null && !params.isEmpty()) {
@@ -437,18 +506,32 @@ public class GuanYingSearchService {
         }
         try {
             if (force) {
+                // 已经拿到 419/验证页才强制重做:直接取挑战,省掉探测首页的一跳
+                // (2026-12-30 实测不先访问首页、不带 browser_pow 也能过)
                 dropCookies("browser_pow", "browser_verified");
-            }
-            Resp home = http(buildGet(host, "/", null));
-            mergeCookies(home.setCookies());
-            if (!detectChallenge(home.body())) {
-                return home.code() < 500;
+            } else {
+                Resp home = http(buildGet(host, "/", null));
+                mergeCookies(home.setCookies());
+                if (!detectChallenge(home.body())) {
+                    return home.code() < 500;
+                }
             }
             Resp challenge = http(buildGet(host, "/res/pow", null));
             mergeCookies(challenge.setCookies());
             JsonNode payload = objectMapper.readTree(StringUtils.defaultString(challenge.body()));
+            long started = System.nanoTime();
             String y = solvePow(payload.path("N").asText(""), payload.path("x").asText(""),
                     payload.path("t").asInt(-1));
+            // 站方前端 powSolve 取挑战到提交不足 1 秒会补 sleep,跟随(算得太快可能被拒)
+            long remainMs = POW_MIN_ELAPSED_MS - TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started);
+            if (remainMs > 0) {
+                Thread.sleep(remainMs);
+            }
+            FormBody.Builder form = new FormBody.Builder().add("y", y);
+            String challengeId = payload.path("challenge_id").asText("").trim();
+            if (!challengeId.isEmpty()) {
+                form.add("id", challengeId);
+            }
             Resp verified = http(new Request.Builder()
                     .url(host + "/res/pow")
                     .header("User-Agent", MOBILE_UA)
@@ -457,13 +540,16 @@ public class GuanYingSearchService {
                     .header("Origin", host)
                     .header("Referer", host + "/")
                     .header("Cookie", cookieHeader())
-                    .post(new FormBody.Builder().add("y", y).build())
+                    .post(form.build())
                     .build());
             mergeCookies(verified.setCookies());
             if (objectMapper.readTree(StringUtils.defaultString(verified.body())).path("success").asBoolean(false)) {
                 dropCookies("browser_pow");
                 return true;
             }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return false;
         } catch (Exception e) {
             log.debug("guanying pow failed on {}: {}", host, e.getMessage());
         }
@@ -677,7 +763,7 @@ public class GuanYingSearchService {
 
     private boolean hasAuthCookie() {
         synchronized (cookies) {
-            return cookies.keySet().stream().anyMatch(name -> !TRANSIENT_COOKIES.contains(name.toLowerCase()));
+            return cookies.containsKey(AUTH_COOKIE);
         }
     }
 
@@ -838,18 +924,59 @@ public class GuanYingSearchService {
 
     // ---------- 解析 ----------
 
-    /** 搜索页内嵌 _obj.search 平行数组(py _parse_search)。 */
+    /** 搜索页内嵌 _obj.search(py _parse_search,经 extractObj 括号平衡提取)。 */
     List<Item> parseSearch(String html) {
-        Matcher matcher = SEARCH_OBJ.matcher(StringUtils.defaultString(html));
-        if (!matcher.find()) {
-            return List.of();
+        JsonNode data = extractObj(html, "search");
+        return buildItems(data == null ? null : data.path("l"));
+    }
+
+    /**
+     * 页面内嵌 {@code _obj.<key>=<json>} 的括号平衡提取(py _extract_obj):非贪婪正则会截断
+     * 嵌套结构,&lt;key&gt; 是页面最后一个赋值段(后面没有 _obj.xxx)时也会失配,平衡扫描到
+     * 闭合再解析;字符串字面量里的括号/引号跳过不计。
+     */
+    private JsonNode extractObj(String html, String key) {
+        String text = StringUtils.defaultString(html);
+        String marker = "_obj." + key + "=";
+        int start = text.indexOf(marker);
+        if (start < 0) {
+            return null;
         }
-        try {
-            JsonNode l = objectMapper.readTree(matcher.group(1)).path("l");
-            return buildItems(l.path("i"), l.path("title"), l.path("d"), l.path("year"), l.path("info"));
-        } catch (Exception e) {
-            return List.of();
+        int depth = 0;
+        int begin = -1;
+        boolean inString = false;
+        boolean escaped = false;
+        for (int i = start + marker.length(); i < text.length(); i++) {
+            char ch = text.charAt(i);
+            if (inString) {
+                if (escaped) {
+                    escaped = false;
+                } else if (ch == '\\') {
+                    escaped = true;
+                } else if (ch == '"') {
+                    inString = false;
+                }
+                continue;
+            }
+            if (ch == '"') {
+                inString = true;
+            } else if (ch == '{' || ch == '[') {
+                if (depth == 0) {
+                    begin = i;
+                }
+                depth++;
+            } else if (ch == '}' || ch == ']') {
+                depth--;
+                if (depth == 0 && begin >= 0) {
+                    try {
+                        return objectMapper.readTree(text.substring(begin, i + 1));
+                    } catch (Exception e) {
+                        return null;
+                    }
+                }
+            }
         }
+        return null;
     }
 
     /** 搜索建议 JSON 回退(py _parse_search_suggest)。 */
@@ -871,7 +998,23 @@ public class GuanYingSearchService {
         return items;
     }
 
-    private List<Item> buildItems(JsonNode ids, JsonNode titles, JsonNode types, JsonNode years, JsonNode infos) {
+    /** 搜索结果列式结构(/res/search 的 inlist 与页面 _obj.search.l 同形,py _build_search_items):i=id d=目录段 title/name/year/info,pf.db.s 豆瓣评分折进备注。 */
+    private List<Item> buildItems(JsonNode l) {
+        if (l == null || !l.isObject()) {
+            return List.of();
+        }
+        JsonNode ids = l.path("i");
+        if (!ids.isArray()) {
+            return List.of();
+        }
+        JsonNode titles = l.path("title");
+        if (!titles.isArray() || titles.isEmpty()) {
+            titles = l.path("name");
+        }
+        JsonNode types = l.path("d");
+        JsonNode years = l.path("year");
+        JsonNode infos = l.path("info");
+        JsonNode scores = l.path("pf").path("db").path("s");
         List<Item> items = new ArrayList<>();
         for (int idx = 0; idx < ids.size(); idx++) {
             String rid = ids.get(idx).asText("").trim();
@@ -884,28 +1027,103 @@ public class GuanYingSearchService {
                 dtype = "mv";
             }
             String year = years.path(idx).asText("").trim();
-            String remarks = infos.path(idx).asText("").trim();
-            items.add(new Item(dtype, rid, title, remarks.isEmpty() ? year : remarks));
+            String info = infos.path(idx).asText("").trim();
+            String score = scoreText(scores.path(idx));
+            StringBuilder remarks = new StringBuilder();
+            if (!info.isEmpty()) {
+                remarks.append(info);
+            }
+            if (!score.isEmpty()) {
+                if (remarks.length() > 0) {
+                    remarks.append(" · ");
+                }
+                remarks.append(score);
+            }
+            String text = remarks.length() == 0 ? year : remarks.toString();
+            items.add(new Item(dtype, rid, title, text));
         }
         return items;
     }
 
-    /** 结构化提取码折进 ?password=(已有 pwd=/password=/passcode= 不重复折,py _append_password)。 */
+    /** 评分备注(py _score_text):整数不带小数(7分),小数原样(6.3分);0/缺省/非数字不出。 */
+    static String scoreText(JsonNode value) {
+        String text = value.asText("").trim();
+        if (text.isEmpty()) {
+            return "";
+        }
+        double number;
+        try {
+            number = Double.parseDouble(text);
+        } catch (NumberFormatException e) {
+            return "";
+        }
+        if (number <= 0) {
+            return "";
+        }
+        if (number == Math.rint(number)) {
+            return (long) number + "分";
+        }
+        return number + "分";
+    }
+
+    /**
+     * 结构化提取码折进 ?pwd=(站方自带链接也是这个参数名;URL 已带 pwd=/password=/passcode=
+     * 不重复折,py _append_password)。
+     */
     static String appendPassword(String url, String code) {
-        return SiteSearchSupport.appendPasswordParam(url, code, "password=");
+        return SiteSearchSupport.appendPasswordParam(url, cleanPassword(code), "pwd=");
+    }
+
+    /**
+     * 结构化提取码只收纯 ASCII 字母数字(3~12 位),其余一律当占位/备注丢弃(py _clean_password)。
+     * 站方 p 字段很脏:"-"、"无提取码"这类占位,还有大量 emoji——这些分享实际没有提取码
+     * (2026-12-30 确认),折进链接只会让客户端拿错密码去试。
+     */
+    static String cleanPassword(String code) {
+        String text = StringUtils.trimToEmpty(code);
+        return CODE_TEXT.matcher(text).matches() ? text : "";
+    }
+
+    /**
+     * 分享链接下发前清洗(py _clean_share_url):实测(2026-12-30,762 条抽样)约 12% 带尾部
+     * '#',另有 '# '、空格后跟「提取码: 4wyq」、天翼的全角括号访问码、默认端口(宿主分享链
+     * 正则不认端口)。片段和空白之后的内容服务器收不到,一律截掉;旧实现把 '#' 编成 '%23'
+     * 会把分享 ID 改坏。'$' 是 TVBOX 玩法分隔符,编 %24 保字面;非 ASCII(全角括号)百分号
+     * 编码,宿主按编码形态识别天翼访问码。
+     */
+    static String cleanShareUrl(String value) {
+        String text = StringUtils.trimToEmpty(value);
+        if (text.isEmpty()) {
+            return "";
+        }
+        String head = text.split("\\s+")[0];
+        int hash = head.indexOf('#');
+        if (hash >= 0) {
+            head = head.substring(0, hash);
+        }
+        head = head.replace("$", "%24");
+        head = DEFAULT_PORT.matcher(head).replaceFirst("$1");
+        head = StringUtils.stripEnd(head, "?&");
+        return NON_ASCII.matcher(head).replaceAll(m -> URLEncoder.encode(m.group(), StandardCharsets.UTF_8));
     }
 
     private static final Pattern MAGNET_NAME_PREFIX = Pattern.compile("^[^一-龥A-Za-z0-9【\\[]+");
+    private static final Pattern CODE_TEXT = Pattern.compile("[0-9A-Za-z]{3,12}");
+    private static final Pattern NON_ASCII = Pattern.compile("[^\\x00-\\x7f]+");
+    private static final Pattern DEFAULT_PORT = Pattern.compile("(?i)^(https?://[^/]+):(80|443)(?=/|$)");
+    private static final Pattern HTML_TAGS = Pattern.compile("<[^>]+>");
 
     /**
      * 详情磁力种子产出(py _build_play_fields 磁力段):{@code downlist.list.m} 是 btih 哈希
-     * 数组、{@code t} 是种子名平行数组,折成 {@code magnet:?xt=urn:btih:{hash}&dn={种子名}}。
-     * dn 是磁力候选的标题口径(集号解析/排除词门禁消费),长度不足 8 的哈希不是有效 btih 跳过。
+     * 数组、{@code t} 是种子名、{@code s} 是体积的平行数组,折成
+     * {@code magnet:?xt=urn:btih:{hash}&dn={种子名}}(体积只进 content 不进 dn,dn 是磁力
+     * 候选的标题口径——集号解析/排除词门禁消费)。长度不足 8 的哈希不是有效 btih 跳过。
      */
     static List<Message> magnetsFromDetail(JsonNode detail, Item item) {
         JsonNode list = detail.path("downlist").path("list");
         JsonNode hashes = list.path("m");
         JsonNode names = list.path("t");
+        JsonNode sizes = list.path("s");
         List<Message> messages = new ArrayList<>();
         for (int i = 0; i < hashes.size(); i++) {
             String hash = hashes.get(i).asText("").trim().toLowerCase(Locale.ROOT);
@@ -913,6 +1131,7 @@ public class GuanYingSearchService {
                 continue;
             }
             String name = cleanMagnetName(names.path(i).asText(""));
+            String size = sizes.path(i).asText("").trim();
             StringBuilder link = new StringBuilder("magnet:?xt=urn:btih:").append(hash);
             if (!name.isEmpty()) {
                 link.append("&dn=").append(URLEncoder.encode(name, StandardCharsets.UTF_8));
@@ -922,15 +1141,18 @@ public class GuanYingSearchService {
             message.setLink(link.toString());
             message.setName(item.title());
             message.setChannel("观影");
-            message.setContent(name.isEmpty() ? "磁力" : name);
+            String content = name.isEmpty() ? "磁力" : name;
+            message.setContent(size.isEmpty() ? content : content + " " + size);
             messages.add(message);
         }
         return messages;
     }
 
-    /** 磁力种子名清洗(py _clean_name):剥开头杂符(emoji/引导符),压空白。 */
+    /** 磁力种子名清洗(py _clean_name):剥 HTML 标签与开头杂符(emoji/引导符),'$'/'#' 是 TVBOX 分隔符转空白,压空白。 */
     static String cleanMagnetName(String value) {
-        String text = MAGNET_NAME_PREFIX.matcher(StringUtils.trimToEmpty(value)).replaceAll("");
+        String text = HTML_TAGS.matcher(StringUtils.trimToEmpty(value)).replaceAll("");
+        text = text.replace("$", " ").replace("#", " ");
+        text = MAGNET_NAME_PREFIX.matcher(text).replaceAll("");
         return text.replaceAll("\\s+", " ").trim();
     }
 
