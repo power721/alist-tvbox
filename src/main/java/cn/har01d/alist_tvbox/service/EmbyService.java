@@ -718,9 +718,9 @@ public class EmbyService {
             return result;
         }
         try {
-            MultiValueMap<String, String> body = new LinkedMultiValueMap<>();
-            body.add("Username", emby.getUsername());
-            body.add("Pw", emby.getPassword());
+            Map<String, String> body = new HashMap<>();
+            body.put("Username", emby.getUsername());
+            body.put("Pw", emby.getPassword());
             log.debug("get Emby info: {} {} {} {}", emby.getId(), emby.getName(), emby.getUrl(), emby.getUsername());
             HttpHeaders headers = setHeaders(emby, null);
             HttpEntity<Object> entity = new HttpEntity<>(body, headers);
@@ -776,6 +776,7 @@ public class EmbyService {
     private HttpHeaders setHeaders(Emby emby, EmbyInfo info) {
         HttpHeaders headers = new HttpHeaders();
         headers.set(HttpHeaders.ACCEPT, Constants.ACCEPT);
+        headers.set(HttpHeaders.CONTENT_TYPE, org.springframework.http.MediaType.APPLICATION_JSON_VALUE);
         if (StringUtils.isNotBlank(emby.getUserAgent())) {
             headers.set(HttpHeaders.USER_AGENT, emby.getUserAgent());
         }

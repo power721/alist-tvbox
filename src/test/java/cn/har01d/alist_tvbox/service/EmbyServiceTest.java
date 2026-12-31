@@ -12,8 +12,10 @@ import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
 import org.springframework.boot.restclient.RestTemplateBuilder;
+import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.web.client.HttpClientErrorException;
@@ -23,6 +25,7 @@ import java.net.URI;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -126,6 +129,28 @@ class EmbyServiceTest {
         emby.setDeviceName("AList TvBox");
         emby.setDeviceId("device-1");
         return emby;
+    }
+
+    @Test
+    void getEmbyInfoShouldAuthenticateWithJsonCredentials() {
+        RestTemplate restTemplate = Mockito.mock(RestTemplate.class);
+        ReflectionTestUtils.setField(embyService, "restTemplate", restTemplate);
+        Emby emby = buildEmby();
+        emby.setUsername("harold");
+        emby.setPassword("secret");
+        EmbyItems views = new EmbyItems();
+        views.setItems(List.of());
+        Mockito.when(restTemplate.exchange(Mockito.anyString(), Mockito.eq(HttpMethod.POST), Mockito.any(), Mockito.eq(EmbyInfo.class)))
+                .thenReturn(ResponseEntity.ok(buildInfo()));
+        Mockito.when(restTemplate.exchange(Mockito.anyString(), Mockito.eq(HttpMethod.GET), Mockito.any(), Mockito.eq(EmbyItems.class)))
+                .thenReturn(ResponseEntity.ok(views));
+
+        ReflectionTestUtils.invokeMethod(embyService, "getEmbyInfo", emby);
+
+        ArgumentCaptor<HttpEntity> captor = ArgumentCaptor.forClass(HttpEntity.class);
+        Mockito.verify(restTemplate).exchange(Mockito.anyString(), Mockito.eq(HttpMethod.POST), captor.capture(), Mockito.eq(EmbyInfo.class));
+        assertThat(captor.getValue().getHeaders().getContentType()).isEqualTo(MediaType.APPLICATION_JSON);
+        assertThat(captor.getValue().getBody()).isEqualTo(Map.of("Username", "harold", "Pw", "secret"));
     }
 
     @Test
